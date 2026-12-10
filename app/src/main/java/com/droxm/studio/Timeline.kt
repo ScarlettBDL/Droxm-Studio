@@ -52,7 +52,8 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
             }
         }.pointerInput(Unit) { detectTapGestures { vm.selected = null } }
     ) {
-        val center = maxWidth / 2
+        val screen = maxWidth
+        val center = screen / 2
         fun x(ms: Long) = center + ((ms - vm.playhead) / 1000f * dpPerSec).dp
         fun w(ms: Long) = (ms / 1000f * dpPerSec).dp
 
@@ -63,7 +64,7 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                     val left = x(start)
                     val width = w(c.durMs)
                     start += c.durMs
-                    if (left < maxWidth && left + width > 0.dp) {
+                    if (left < screen && left + width > 0.dp) {
                         Block(left, width, 56, Surface2, c.id == vm.selected, { vm.selected = c.id }) {
                             vm.thumbs[c.uri]?.let {
                                 Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.85f)

@@ -16,8 +16,8 @@ import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.*
-import com.google.common.collect.ImmutableList
 import java.io.File
 
 /** Capas sobre un clip. El tiempo se mide desde el primer cuadro que recibe. */
@@ -88,7 +88,7 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
             }
             val effects = listOf<Effect>(
                 Presentation.createForWidthAndHeight(p.ratio.w, p.ratio.h, Presentation.LAYOUT_SCALE_TO_FIT),
-                OverlayEffect(ImmutableList.of(LayersOverlay(renderer, p, p.clipStart(i)))),
+                OverlayEffect(listOf<TextureOverlay>(LayersOverlay(renderer, p, p.clipStart(i)))),
             )
             val edited = EditedMediaItem.Builder(item.build()).setEffects(Effects(listOf(), effects))
             if (c.isImage) edited.setDurationUs(c.durMs * 1000).setFrameRate(30)
