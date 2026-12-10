@@ -49,6 +49,20 @@ class UiTest {
         return m.toLong() * 60000 + s.toLong() * 1000 + d.toLong() * 100
     }
 
+    /** Mira en la pantalla real un cuadrado de la vista previa. */
+    private fun previewHas(x: Float, y: Float, match: (Int, Int, Int) -> Boolean): Boolean {
+        val box = rule.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow
+        val screen = instrumentation.uiAutomation.takeScreenshot()
+        val cx = (box.left + box.width * x).toInt()
+        val cy = (box.top + box.height * y).toInt()
+        val r = (box.width * 0.12f).toInt()
+        for (px in cx - r..cx + r step 2) for (py in cy - r / 2..cy + r / 2 step 2) {
+            val c = screen.getPixel(px.coerceIn(0, screen.width - 1), py.coerceIn(0, screen.height - 1))
+            if (match(Color.red(c), Color.green(c), Color.blue(c))) return true
+        }
+        return false
+    }
+
     private fun image(): String {
         val file = File(context.cacheDir, "foto.png")
         val bitmap = Bitmap.createBitmap(720, 1280, Bitmap.Config.ARGB_8888)
@@ -132,6 +146,9 @@ class UiTest {
             assertTrue("La barra de progreso no se movió: ${time()}", time() > 3000)
             Thread.sleep(1500)
             shot("7-sobre-el-video")
+            // El video se ve (círculo amarillo) y la capa de texto queda dibujada encima (blanco).
+            assertTrue("No se ve el video", previewHas(0.5f, 300f / 1280) { r, g, b -> r > 180 && g > 180 && b < 110 })
+            assertTrue("No se ve el texto", previewHas(0.5f, 0.5f) { r, g, b -> r > 225 && g > 225 && b > 225 })
 
             // Reproducir dentro del video tiene que avanzar.
             val before = time()
@@ -146,6 +163,7 @@ class UiTest {
             // Elegir la capa y ponerle una animación la tiene que mostrar.
             rule.onNodeWithText("Hola").performClick()
             rule.onNodeWithText("Animación").performClick()
+            rule.waitForIdle()
             shot("8-animaciones")
             rule.mainClock.autoAdvance = false
             rule.onAllNodesWithText("Zoom").onFirst().performClick()

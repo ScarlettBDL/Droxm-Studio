@@ -28,6 +28,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -154,7 +155,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
         val boxW = if (maxWidth / maxHeight > ratio) maxHeight * ratio else maxWidth
         val boxH = boxW / ratio
         Box(
-            Modifier.size(boxW, boxH).background(Color.Black).clipToBounds()
+            Modifier.size(boxW, boxH).background(Color.Black).clipToBounds().testTag("preview")
                 .pointerInput(Unit) {
                     detectTapGestures { at ->
                         val hit = vm.renderer.hit(at.x, at.y, size.width.toFloat(), size.height.toFloat(),
