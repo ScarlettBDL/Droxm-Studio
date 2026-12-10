@@ -1,6 +1,7 @@
 package com.droxm.studio
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -11,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -31,6 +33,8 @@ private fun Layer.label() = when (kind) {
     Kind.IMAGE -> "Imagen"
     Kind.RECT -> "Cuadrado"
     Kind.CIRCLE -> "Círculo"
+    Kind.TRIANGLE -> "Triángulo"
+    Kind.STAR -> "Estrella"
     Kind.AUDIO -> "Audio"
 }
 
@@ -76,11 +80,39 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                 }
             }
             vm.project.layers.forEach { l ->
-                Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(30.dp)) {
-                    Block(x(l.startMs), w(l.durMs), 30, l.kind.color(), l.id == vm.selected, { vm.selected = l.id }) {
-                        Text(l.label(), color = Color.White, fontSize = 11.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 8.dp))
+                key(l.id) {
+                    Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(30.dp)) {
+                        // Mantener apretado y arrastrar mueve la capa en el tiempo.
+                        val drag = Modifier.pointerInput(l.id) {
+                            var start = 0L
+                            var moved = 0f
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    vm.playing = false
+                                    vm.selected = l.id
+                                    vm.snapshot()
+                                    start = vm.selectedLayer?.startMs ?: 0
+                                    moved = 0f
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    moved += amount.x
+                                    val ms = (moved / density / dpPerSec * 1000).toLong()
+                                    vm.editLayer { it.copy(startMs = (start + ms).coerceAtLeast(0)) }
+                                },
+                            )
+                        }
+                        Block(x(l.startMs), w(l.durMs), 30, l.kind.color(), l.id == vm.selected,
+                            { vm.selected = l.id }, drag) {
+                            Text(l.label(), color = Color.White, fontSize = 11.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 8.dp))
+                            l.keyTimes.filter { it in 0..l.durMs }.forEach { k ->
+                                Box(Modifier.align(Alignment.BottomStart)
+                                    .offset(x = (w(k) - 4.dp).coerceAtLeast(0.dp), y = (-2).dp)
+                                    .size(7.dp).rotate(45f).background(Color.White))
+                            }
+                        }
                     }
                 }
             }
@@ -92,7 +124,7 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
 @Composable
 private fun Block(
     left: androidx.compose.ui.unit.Dp, width: androidx.compose.ui.unit.Dp, height: Int,
-    color: Color, selected: Boolean, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit,
+    color: Color, selected: Boolean, onClick: () -> Unit, extra: Modifier = Modifier, content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
     Box(
@@ -101,7 +133,8 @@ private fun Block(
             .width(width).height(height.dp).padding(horizontal = 1.dp)
             .clip(shape).background(color)
             .then(if (selected) Modifier.border(2.dp, Color.White, shape) else Modifier)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .then(extra),
         content = content,
     )
 }

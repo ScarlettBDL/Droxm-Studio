@@ -98,7 +98,14 @@ private fun TopBar(vm: EditorViewModel) {
             val all = Ratio.entries
             vm.setRatio(all[(vm.project.ratio.ordinal + 1) % all.size])
         }) { Text(vm.project.ratio.label, color = Color.White) }
-        Button(onClick = vm::export, enabled = vm.project.clips.isNotEmpty()) { Text("Exportar") }
+        var choosing by remember { mutableStateOf(false) }
+        Box {
+            Button(onClick = { choosing = true }, enabled = vm.project.clips.isNotEmpty()) { Text("Exportar") }
+            DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                DropdownMenuItem(text = { Text("720p (más rápido)") }, onClick = { choosing = false; vm.export(false) })
+                DropdownMenuItem(text = { Text("1080p") }, onClick = { choosing = false; vm.export(true) })
+            }
+        }
     }
 }
 
@@ -116,7 +123,8 @@ private fun Tools(vm: EditorViewModel) {
     val layer = vm.selectedLayer
     val clip = vm.selectedClip
 
-    if (layer != null) LayerSettings(vm, layer)
+    if (layer != null) LayerPanel(vm, layer)
+    if (clip != null) ClipPanel(vm, clip)
 
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(8.dp)) {
         if (layer == null && clip == null) {
@@ -126,6 +134,8 @@ private fun Tools(vm: EditorViewModel) {
             Tool(Icons.Rounded.Image, "Imagen") { image.launch(arrayOf("image/*")) }
             Tool(Icons.Rounded.CropSquare, "Cuadrado") { vm.addShape(Kind.RECT) }
             Tool(Icons.Rounded.RadioButtonUnchecked, "Círculo") { vm.addShape(Kind.CIRCLE) }
+            Tool(Icons.Rounded.ChangeHistory, "Triángulo") { vm.addShape(Kind.TRIANGLE) }
+            Tool(Icons.Rounded.StarOutline, "Estrella") { vm.addShape(Kind.STAR) }
             Tool(Icons.Rounded.MusicNote, "Audio") { music.launch(arrayOf("audio/*")) }
         } else {
             Tool(Icons.Rounded.Check, "Listo") { vm.selected = null }
@@ -137,6 +147,11 @@ private fun Tools(vm: EditorViewModel) {
             if (clip != null) {
                 Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Antes") { vm.move(-1) }
                 Tool(Icons.AutoMirrored.Rounded.ArrowForward, "Después") { vm.move(1) }
+                if (!clip.isImage) Tool(Icons.Rounded.GraphicEq, "Sacar audio", vm::extractAudio)
+            }
+            if (layer != null && layer.kind != Kind.AUDIO) {
+                Tool(Icons.Rounded.KeyboardArrowUp, "Al frente") { vm.raise(1) }
+                Tool(Icons.Rounded.KeyboardArrowDown, "Atrás") { vm.raise(-1) }
             }
             Tool(Icons.Rounded.ContentCopy, "Duplicar", vm::duplicate)
             Tool(Icons.Rounded.Delete, "Borrar", vm::delete)
@@ -171,41 +186,3 @@ private fun Tool(icon: ImageVector, label: String, onClick: () -> Unit) {
     }
 }
 
-private val palette = listOf(0xFFFFFFFF, 0xFF000000, 0xFF8B5CF6, 0xFFEC4899, 0xFFEF4444,
-    0xFFF59E0B, 0xFF10B981, 0xFF3B82F6).map { it.toInt() }
-
-@Composable
-private fun LayerSettings(vm: EditorViewModel, l: Layer) {
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
-        if (l.kind == Kind.AUDIO) {
-            Setting(vm, "Volumen", l.volume, 0f..1f) { v -> vm.editLayer { it.copy(volume = v) } }
-            return@Column
-        }
-        Setting(vm, "Tamaño", l.scale.base, 0.1f..4f) { v -> vm.editLayer { it.copy(scale = it.scale.copy(base = v)) } }
-        Setting(vm, "Rotación", l.rotation.base, -180f..180f) { v -> vm.editLayer { it.copy(rotation = it.rotation.copy(base = v)) } }
-        Setting(vm, "Opacidad", l.alpha.base, 0f..1f) { v -> vm.editLayer { it.copy(alpha = it.alpha.copy(base = v)) } }
-        if (l.kind != Kind.IMAGE) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            palette.forEach { c ->
-                Box(Modifier.size(28.dp).clip(CircleShape).background(Color(c))
-                    .border(2.dp, if (l.color == c) Accent else Surface2, CircleShape)
-                    .clickable { vm.snapshot(); vm.editLayer { it.copy(color = c) } })
-            }
-        }
-    }
-}
-
-@Composable
-private fun Setting(
-    vm: EditorViewModel, label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit,
-) {
-    var dragging by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(34.dp)) {
-        Text(label, fontSize = 12.sp, color = Muted, modifier = Modifier.width(72.dp))
-        Slider(
-            value = value.coerceIn(range),
-            onValueChange = { if (!dragging) { vm.snapshot(); dragging = true }; onChange(it) },
-            onValueChangeFinished = { dragging = false },
-            valueRange = range,
-        )
-    }
-}

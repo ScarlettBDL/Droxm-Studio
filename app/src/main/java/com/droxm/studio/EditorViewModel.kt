@@ -40,6 +40,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val canUndo get() = history.isNotEmpty()
     val selectedClip get() = project.clips.find { it.id == selected }
     val selectedLayer get() = project.layers.find { it.id == selected }
+    /** Tiempo del cursor dentro de la capa elegida. */
+    val localTime get() = playhead - (selectedLayer?.startMs ?: 0)
 
     init { project.clips.forEach { loadThumb(it) } }
 
@@ -165,6 +167,85 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         set(project.copy(layers = project.layers.map { if (it.id == id) f(it) else it }))
     }
 
+    fun editClip(f: (Clip) -> Clip) {
+        val id = selected ?: return
+        set(project.copy(clips = project.clips.map { if (it.id == id) f(it) else it }))
+    }
+
+    fun setSpeed(speed: Float) {
+        val c = selectedClip ?: return
+        if (c.isImage || c.speed == speed) return
+        snapshot()
+        editClip { it.copy(speed = speed, durMs = (it.durMs * it.speed / speed).toLong().coerceAtLeast(MIN_MS)) }
+    }
+
+    /** Pasa el filtro y los ajustes del clip elegido a todos. */
+    fun colorToAll() {
+        val c = selectedClip ?: return
+        commit(project.copy(clips = project.clips.map {
+            it.copy(filter = c.filter, bright = c.bright, contrast = c.contrast, saturation = c.saturation)
+        }))
+    }
+
+    /** Convierte el sonido del video en una pista aparte y silencia el clip. */
+    fun extractAudio() {
+        val c = selectedClip ?: return
+        if (c.isImage || c.speed != 1f) { message = "Solo funciona con videos a velocidad 1x"; return }
+        val start = project.clipStart(project.clips.indexOf(c))
+        val audio = Layer(newId(), Kind.AUDIO, start, c.durMs, uri = c.uri, trimMs = c.trimMs, srcMs = c.srcMs)
+        commit(project.copy(
+            clips = project.clips.map { if (it.id == c.id) it.copy(volume = 0f) else it },
+            layers = project.layers + audio))
+        selected = audio.id
+    }
+
+    /** Mueve, escala o gira. En capas animadas escribe un keyframe en el cursor. */
+    fun transform(dx: Float, dy: Float, zoom: Float, turn: Float) = editLayer {
+        val t = playhead - it.startMs
+        it.copy(
+            x = it.x.with(t, it.x.at(t) + dx),
+            y = it.y.with(t, it.y.at(t) + dy),
+            scale = it.scale.with(t, (it.scale.at(t) * zoom).coerceIn(0.1f, 8f)),
+            rotation = it.rotation.with(t, it.rotation.at(t) + turn),
+        )
+    }
+
+    fun toggleKey() {
+        val l = selectedLayer ?: return
+        val t = localTime
+        if (t < 0 || t > l.durMs) { message = "Poné el cursor sobre la capa"; return }
+        playing = false
+        snapshot()
+        editLayer { layer ->
+            if (layer.hasKey(t)) layer.mapProps { it.removeKey(t) } else layer.mapProps { it.addKey(t) }
+        }
+    }
+
+    fun setEase(e: Ease) {
+        val t = localTime
+        snapshot()
+        editLayer { layer -> layer.mapProps { it.ease(t, e) } }
+    }
+
+    fun jumpKey(step: Int) {
+        val l = selectedLayer ?: return
+        val times = l.keyTimes.map { it + l.startMs }
+        val next = if (step > 0) times.firstOrNull { it > playhead + KEY_SNAP_MS }
+        else times.lastOrNull { it < playhead - KEY_SNAP_MS }
+        next?.let { playing = false; playhead = it.coerceIn(0, project.durationMs) }
+    }
+
+    /** Sube o baja la capa en el orden de dibujo. */
+    fun raise(step: Int) {
+        val l = selectedLayer ?: return
+        val list = project.layers.toMutableList()
+        val i = list.indexOf(l)
+        val j = i + step
+        if (j !in list.indices) return
+        list[i] = list[j].also { list[j] = l }
+        commit(project.copy(layers = list))
+    }
+
     fun delete() {
         val id = selected ?: return
         commit(project.copy(
@@ -199,9 +280,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val at = playhead - layer.startMs
             if (at < MIN_MS || layer.durMs - at < MIN_MS) return
             val a = layer.copy(durMs = at)
-            val b = layer.copy(id = newId(), startMs = playhead, durMs = layer.durMs - at, trimMs = layer.trimMs + at,
-                x = layer.x.shift(at), y = layer.y.shift(at), scale = layer.scale.shift(at),
-                rotation = layer.rotation.shift(at), alpha = layer.alpha.shift(at))
+            val b = layer.copy(id = newId(), startMs = playhead, durMs = layer.durMs - at, trimMs = layer.trimMs + at)
+                .mapProps { it.shift(at) }
             commit(project.copy(layers = project.layers.flatMap { if (it.id == layer.id) listOf(a, b) else listOf(it) }))
             return
         }
@@ -211,14 +291,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val at = playhead - project.clipStart(i)
         if (at < MIN_MS || c.durMs - at < MIN_MS) return
         val a = c.copy(durMs = at)
-        val b = c.copy(id = newId(), trimMs = if (c.isImage) 0 else c.trimMs + at, durMs = c.durMs - at)
+        val b = c.copy(id = newId(), trimMs = if (c.isImage) 0 else c.sourceMs(at), durMs = c.durMs - at)
         val list = project.clips.toMutableList()
         list[i] = a
         list.add(i + 1, b)
         commit(project.copy(clips = list))
     }
-
-    private fun Prop.shift(by: Long) = copy(keys = keys.map { Key(it.t - by, it.v) })
 
     /** Recorta el inicio o el final de lo elegido hasta el cursor. */
     fun trim(start: Boolean) {
@@ -229,9 +307,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 if (at !in 0 until l.durMs) return
                 snapshot()
                 editLayer {
-                    it.copy(startMs = playhead, durMs = it.durMs - at, trimMs = it.trimMs + at,
-                        x = it.x.shift(at), y = it.y.shift(at), scale = it.scale.shift(at),
-                        rotation = it.rotation.shift(at), alpha = it.alpha.shift(at))
+                    it.copy(startMs = playhead, durMs = it.durMs - at, trimMs = it.trimMs + at)
+                        .mapProps { p -> p.shift(at) }
                 }
             } else {
                 val max = if (l.kind == Kind.AUDIO) l.srcMs - l.trimMs else Long.MAX_VALUE
@@ -246,7 +323,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val begin = project.clipStart(i)
         val at = playhead - begin
         if (at < MIN_MS || at > c.durMs - MIN_MS) return
-        val new = if (start) c.copy(trimMs = if (c.isImage) 0 else c.trimMs + at, durMs = c.durMs - at)
+        val new = if (start) c.copy(trimMs = if (c.isImage) 0 else c.sourceMs(at), durMs = c.durMs - at)
         else c.copy(durMs = at)
         commit(project.copy(clips = project.clips.map { if (it.id == c.id) new else it }))
         if (start) playhead = begin
@@ -257,11 +334,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         editLayer { it.copy(startMs = playhead) }
     }
 
-    fun export() {
+    fun export(hd: Boolean) {
         if (project.clips.isEmpty() || exporting != null) return
         playing = false
         exporting = 0
-        exporter.start(project) { error ->
+        exporter.start(project, hd) { error ->
             progressJob?.cancel()
             exporting = null
             message = error ?: "Guardado en Movies/DroxmStudio"

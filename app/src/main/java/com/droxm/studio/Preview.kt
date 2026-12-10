@@ -1,10 +1,14 @@
 package com.droxm.studio
 
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.net.Uri
 import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -13,9 +17,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -52,15 +59,19 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
         if (clip != null && !clip.isImage) {
             player.setMediaItem(MediaItem.fromUri(Uri.parse(clip.uri)))
             player.prepare()
-            player.seekTo(clip.trimMs + vm.playhead - p.clipStart(index))
+            player.seekTo(clip.sourceMs(vm.playhead - p.clipStart(index)))
         } else player.clearMediaItems()
     }
     // En pausa, el video sigue al cursor.
     LaunchedEffect(vm.playhead, vm.playing, clip) {
         if (!vm.playing && clip != null && !clip.isImage) {
             player.pause()
-            player.seekTo(clip.trimMs + vm.playhead - p.clipStart(index))
+            player.seekTo(clip.sourceMs(vm.playhead - p.clipStart(index)))
         }
+    }
+    LaunchedEffect(clip?.speed, clip?.volume) {
+        player.setPlaybackSpeed(clip?.speed ?: 1f)
+        player.volume = clip?.volume ?: 1f
     }
     // Reloj maestro: el video manda cuando hay video; con fotos avanza solo.
     LaunchedEffect(vm.playing) {
@@ -86,12 +97,14 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
                 if (item != c.uri) continue // todavía cargando
                 if (current != i) {
                     current = i
-                    player.seekTo(c.trimMs + t - begin)
+                    player.setPlaybackSpeed(c.speed)
+                    player.volume = c.volume
+                    player.seekTo(c.sourceMs(t - begin))
                     player.play()
                 }
                 if (!player.playWhenReady) player.play()
                 if (player.playbackState == Player.STATE_ENDED) t = begin + c.durMs
-                else if (player.isPlaying) t = begin + (player.currentPosition - c.trimMs).coerceAtLeast(0)
+                else if (player.isPlaying) t = begin + ((player.currentPosition - c.trimMs) / c.speed).toLong().coerceAtLeast(0)
             }
             if (t >= begin + c.durMs) { t = begin + c.durMs; current = -1 }
             vm.playhead = t.coerceAtMost(proj.durationMs)
@@ -113,26 +126,28 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
         }
     }
 
+    var fresh by remember { mutableStateOf(false) }
+    val matrix = clip?.colorMatrix()
+
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val ratio = p.ratio.w.toFloat() / p.ratio.h
         val boxW = if (maxWidth / maxHeight > ratio) maxHeight * ratio else maxWidth
         val boxH = boxW / ratio
         Box(
             Modifier.size(boxW, boxH).background(Color.Black).clipToBounds()
-                .pointerInput(vm.selected) {
-                    var started = false
+                .pointerInput(Unit) {
+                    // Cada gesto nuevo crea un solo punto de deshacer.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        fresh = true
+                    }
+                }
+                .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoom, turn ->
                         val l = vm.selectedLayer ?: return@detectTransformGestures
-                        if (l.kind == Kind.AUDIO) return@detectTransformGestures
-                        if (!started) { vm.snapshot(); started = true }
-                        vm.editLayer {
-                            it.copy(
-                                x = it.x.copy(base = it.x.base + pan.x / size.width),
-                                y = it.y.copy(base = it.y.base + pan.y / size.height),
-                                scale = it.scale.copy(base = (it.scale.base * zoom).coerceIn(0.1f, 8f)),
-                                rotation = it.rotation.copy(base = it.rotation.base + turn),
-                            )
-                        }
+                        if (!l.visibleAt(vm.playhead)) return@detectTransformGestures
+                        if (fresh) { vm.playing = false; vm.snapshot(); fresh = false }
+                        vm.transform(pan.x / size.width, pan.y / size.height, zoom, turn)
                     }
                 },
             contentAlignment = Alignment.Center,
@@ -144,17 +159,26 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
                 val fit = if (cr > ratio) Modifier.size(boxW, boxW / cr) else Modifier.size(boxH * cr, boxH)
                 if (clip.isImage) {
                     vm.renderer.bitmap(clip.uri)?.let {
-                        Image(it.asImageBitmap(), null, fit, contentScale = ContentScale.Fit)
+                        Image(it.asImageBitmap(), null, fit, contentScale = ContentScale.Fit,
+                            colorFilter = matrix?.let { m -> ColorFilter.colorMatrix(ColorMatrix(m)) })
                     }
                 } else {
                     key(clip.uri) {
-                        AndroidView(factory = { TextureView(it).also(player::setVideoTextureView) }, modifier = fit)
+                        AndroidView(
+                            factory = { TextureView(it).also(player::setVideoTextureView) },
+                            modifier = fit,
+                            update = { view ->
+                                view.setLayerPaint(matrix?.let {
+                                    Paint().apply { colorFilter = ColorMatrixColorFilter(it) }
+                                })
+                            },
+                        )
                     }
                 }
             }
             Canvas(Modifier.fillMaxSize()) {
                 drawIntoCanvas {
-                    vm.renderer.draw(it.nativeCanvas, size.width, size.height, vm.playhead, vm.project.layers)
+                    vm.renderer.draw(it.nativeCanvas, size.width, size.height, vm.playhead, vm.project)
                 }
             }
         }
