@@ -115,7 +115,7 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
             val item = MediaItem.Builder().setUri(Uri.parse(a.uri))
                 .setClippingConfiguration(clipping(a.trimMs, minOf(a.durMs, p.durationMs - a.startMs)))
                 .build()
-            val seq = EditedMediaItemSequence.Builder()
+            val seq = EditedMediaItemSequence.Builder().experimentalSetForceAudioTrack(true)
             if (a.startMs > 0) seq.addGap(a.startMs * 1000)
             seq.addItem(EditedMediaItem.Builder(item).setRemoveVideo(true)
                 .setEffects(Effects(listOf<AudioProcessor>(volume(a.volume)), listOf())).build())
