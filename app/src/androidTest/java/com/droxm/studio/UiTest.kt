@@ -183,7 +183,7 @@ class UiTest {
             shot("9-keyframes")
 
             // Acortar la capa arrastrando su borde.
-            rule.onNodeWithTag("fin").performTouchInput { swipeLeft(centerX, centerX - 120, 500) }
+            rule.onNodeWithTag("fin", useUnmergedTree = true).performTouchInput { swipeLeft(centerX, centerX - 120, 500) }
             rule.waitForIdle()
             shot("10-recorte")
             rule.onNodeWithContentDescription("Volver al inicio").performClick()
