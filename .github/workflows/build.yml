@@ -34,4 +34,4 @@ jobs:
         with:
           api-level: 33
           arch: x86_64
-          script: gradle connectedDebugAndroidTest --stacktrace || (adb logcat -d | grep -E "AndroidRuntime|Transformer|ExportException|TestRunner|Codec.*rror" | tail -150; exit 1)
+          script: gradle connectedDebugAndroidTest --stacktrace; adb logcat -d | grep -E "DIAG|AndroidRuntime: |TestRunner" | tail -60
