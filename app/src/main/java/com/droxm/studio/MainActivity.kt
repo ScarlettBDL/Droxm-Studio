@@ -10,6 +10,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +27,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -81,15 +87,8 @@ private fun Editor(vm: EditorViewModel) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TopBar(vm)
         Preview(vm, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp))
-        // Barra de progreso: se puede arrastrar o tocar.
         val total = vm.project.durationMs
-        Slider(
-            value = vm.playhead.toFloat().coerceIn(0f, total.coerceAtLeast(1).toFloat()),
-            onValueChange = { vm.seek(it.toLong()) },
-            valueRange = 0f..total.coerceAtLeast(1).toFloat(),
-            enabled = total > 0,
-            modifier = Modifier.padding(horizontal = 16.dp).height(32.dp).testTag("progreso"),
-        )
+        ProgressBar(vm, Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(32.dp).testTag("progreso"))
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${time(vm.playhead)} / ${time(total)}", color = Muted, fontSize = 12.sp,
                 modifier = Modifier.weight(1f).testTag("tiempo"))
@@ -119,6 +118,27 @@ private fun Editor(vm: EditorViewModel) {
             text = { LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth()) },
             confirmButton = { TextButton(onClick = vm::cancelExport) { Text("Cancelar") } },
         )
+    }
+}
+
+/** Barra de progreso propia: salta donde se toca y sigue al dedo. */
+@Composable
+private fun ProgressBar(vm: EditorViewModel, modifier: Modifier) {
+    Canvas(modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            fun go(x: Float) = vm.seek((x.toDouble() / size.width * vm.project.durationMs).toLong())
+            val down = awaitFirstDown()
+            down.consume()
+            go(down.position.x)
+            drag(down.id) { go(it.position.x); it.consume() }
+        }
+    }) {
+        val total = vm.project.durationMs
+        val x = if (total > 0) size.width * vm.playhead / total else 0f
+        val y = size.height / 2
+        drawLine(Surface2, Offset(0f, y), Offset(size.width, y), 4.dp.toPx(), StrokeCap.Round)
+        drawLine(Accent, Offset(0f, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
+        drawCircle(Color.White, 8.dp.toPx(), Offset(x, y))
     }
 }
 

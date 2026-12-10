@@ -162,6 +162,9 @@ class UiTest {
 
             // Elegir la capa y ponerle una animación la tiene que mostrar.
             rule.onNodeWithText("Hola").performClick()
+            // Los deslizadores de la capa tienen que responder al arrastre.
+            rule.onNodeWithTag("Tamaño").performTouchInput { swipeRight(centerX, right * 0.9f, 500) }
+            rule.waitForIdle()
             rule.onNodeWithText("Animación").performClick()
             rule.waitForIdle()
             shot("8-animaciones")
@@ -188,6 +191,7 @@ class UiTest {
 
         val saved = Store(context).list().first()
         val layer = saved.project.layers.single()
+        assertTrue("El deslizador no cambió el tamaño: ${layer.scale}", layer.scale.at(0) > 2.2f)
         assertEquals(Anim.ZOOM, layer.animIn)
         assertEquals(2, layer.keyTimes.size)
         assertTrue("El borde no acortó la capa: ${layer.durMs}", layer.durMs < 5000)
