@@ -46,11 +46,6 @@ class SmokeTest {
     }
 
     @Test
-    fun abreLaApp() {
-        ActivityScenario.launch(MainActivity::class.java).use { Thread.sleep(2000) }
-    }
-
-    @Test
     fun guardaYCargaElProyecto() {
         val clip = Clip(9, "content://x", false, 5000, 100, 2000, 640, 480, speed = 2f,
             filter = Filter.SEPIA, transition = Transition.FLASH)

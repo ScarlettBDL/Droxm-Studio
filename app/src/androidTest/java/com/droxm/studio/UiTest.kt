@@ -1,0 +1,177 @@
+package com.droxm.studio
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class UiTest {
+    @get:Rule val rule = createEmptyComposeRule()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+
+    private fun shell(command: String) {
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .use { it.readBytes() }
+    }
+
+    private fun shot(name: String) {
+        Thread.sleep(700)
+        shell("mkdir -p /data/local/tmp/shots")
+        shell("screencap -p /data/local/tmp/shots/$name.png")
+    }
+
+    @Before
+    fun clean() {
+        File(context.filesDir, "projects").deleteRecursively()
+        File(context.filesDir, "project.json").delete()
+    }
+
+    /** Milisegundos que muestra el contador "mm:ss.d / mm:ss.d". */
+    private fun time(): Long {
+        val text = rule.onNodeWithTag("tiempo").fetchSemanticsNode().config[SemanticsProperties.Text].first().text
+        val (m, s, d) = Regex("""(\d+):(\d+)\.(\d)""").find(text)!!.destructured
+        return m.toLong() * 60000 + s.toLong() * 1000 + d.toLong() * 100
+    }
+
+    private fun image(): String {
+        val file = File(context.cacheDir, "foto.png")
+        val bitmap = Bitmap.createBitmap(720, 1280, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.rgb(20, 90, 140))
+        canvas.drawCircle(360f, 300f, 200f, Paint().apply { color = Color.YELLOW })
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return Uri.fromFile(file).toString()
+    }
+
+    /** Un video real de 3 segundos, hecho con el propio exportador. */
+    private fun video(image: String): String {
+        val done = CountDownLatch(1)
+        var error: String? = null
+        val project = Project(listOf(Clip(1, image, true, 600_000, 0, 3000, 720, 1280)))
+        instrumentation.runOnMainSync {
+            Exporter(context, Renderer(context)).start(project, false) { error = it; done.countDown() }
+        }
+        assertTrue(done.await(240, TimeUnit.SECONDS))
+        assertNull(error)
+        val out = File(context.cacheDir, "base.mp4")
+        val collection = android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        context.contentResolver.query(collection, arrayOf("_id"), null, null, "_id DESC")!!.use { c ->
+            assertTrue(c.moveToFirst())
+            context.contentResolver.openInputStream(android.content.ContentUris.withAppendedId(collection, c.getLong(0)))!!
+                .use { input -> out.outputStream().use { input.copyTo(it) } }
+        }
+        return Uri.fromFile(out).toString()
+    }
+
+    /** Avanza la app mientras reproduce (con el reloj automático nunca quedaría quieta). */
+    private fun run(ms: Long) {
+        val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) {
+            rule.mainClock.advanceTimeBy(32)
+            Thread.sleep(32)
+        }
+    }
+
+    @Test
+    fun inicioYProyectoNuevo() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            shot("1-inicio-vacio")
+            rule.onNodeWithText("Nuevo proyecto").performClick()
+            shot("2-crear")
+            rule.onNodeWithText("Crear").performClick()
+            rule.onNodeWithText("Medios").assertIsDisplayed()
+            shot("3-editor-vacio")
+            rule.onNodeWithText("Medios").performClick()
+            shot("4-selector")
+            shell("input keyevent KEYCODE_BACK")
+            Thread.sleep(1500)
+            rule.onNodeWithContentDescription("Volver al inicio").performClick()
+            rule.onNodeWithText("Proyecto 1").assertIsDisplayed()
+            shot("5-inicio-con-proyecto")
+        }
+    }
+
+    @Test
+    fun edicion() {
+        val photo = image()
+        val movie = video(photo)
+        val store = Store(context)
+        val clips = listOf(
+            Clip(10, photo, true, 600_000, 0, 3000, 720, 1280),
+            Clip(11, movie, false, 3000, 0, 3000, 720, 1280),
+        )
+        val text = Layer(12, Kind.TEXT, 0, 4000, text = "Hola", scale = Prop(2f), fx = Fx.OUTLINE)
+        store.save(Entry(Info(5, "Demo"), Project(clips, listOf(text))))
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.onNodeWithText("Demo").performClick()
+            shot("6-editor")
+
+            rule.onNodeWithTag("timeline").performTouchInput { swipeLeft(width * 0.8f, width * 0.5f, 600) }
+            rule.waitForIdle()
+            assertTrue("La línea de tiempo no se movió", time() > 200)
+
+            rule.onNodeWithTag("progreso").performTouchInput { swipeRight(left + 20, right * 0.75f, 600) }
+            rule.waitForIdle()
+            assertTrue("La barra de progreso no se movió: ${time()}", time() > 3000)
+            Thread.sleep(1500)
+            shot("7-sobre-el-video")
+
+            // Reproducir dentro del video tiene que avanzar.
+            val before = time()
+            rule.mainClock.autoAdvance = false
+            rule.onNodeWithContentDescription("Reproducir").performClick()
+            run(2000)
+            rule.onNodeWithContentDescription("Reproducir").performClick()
+            run(300)
+            rule.mainClock.autoAdvance = true
+            assertTrue("No reprodujo: $before -> ${time()}", time() > before + 500)
+
+            // Elegir la capa y ponerle una animación la tiene que mostrar.
+            rule.onNodeWithText("Hola").performClick()
+            rule.onNodeWithText("Animación").performClick()
+            shot("8-animaciones")
+            rule.mainClock.autoAdvance = false
+            rule.onAllNodesWithText("Zoom").onFirst().performClick()
+            run(2000)
+            rule.mainClock.autoAdvance = true
+            assertTrue("La vista de la animación no corrió: ${time()}", time() in 700..1100)
+
+            // Keyframes: uno al inicio, otro más adelante con otro tamaño.
+            rule.onNodeWithText("Keyframes").performClick()
+            rule.onNodeWithTag("progreso").performTouchInput { click(centerLeft.copy(x = left + 2)) }
+            rule.onNodeWithText("Agregar").performClick()
+            rule.onNodeWithTag("progreso").performTouchInput { click(percentOffset(0.4f, 0.5f)) }
+            rule.onNodeWithText("Agregar").performClick()
+            shot("9-keyframes")
+
+            // Acortar la capa arrastrando su borde.
+            rule.onNodeWithTag("fin").performTouchInput { swipeLeft(centerX, centerX - 120, 500) }
+            rule.waitForIdle()
+            shot("10-recorte")
+            rule.onNodeWithContentDescription("Volver al inicio").performClick()
+        }
+
+        val saved = Store(context).list().first()
+        val layer = saved.project.layers.single()
+        assertEquals(Anim.ZOOM, layer.animIn)
+        assertEquals(2, layer.keyTimes.size)
+        assertTrue("El borde no acortó la capa: ${layer.durMs}", layer.durMs < 4000)
+    }
+}

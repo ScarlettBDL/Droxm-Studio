@@ -34,6 +34,19 @@ class Renderer(private val context: Context) {
         for (l in project.layers) if (l.visibleAt(t)) drawLayer(canvas, w, h, t - l.startMs, l)
     }
 
+    /** Capa visible más arriba bajo el punto, para elegirla tocando la vista previa. */
+    fun hit(px: Float, py: Float, w: Float, h: Float, t: Long, layers: List<Layer>): Layer? =
+        layers.lastOrNull { l ->
+            if (!l.visibleAt(t)) return@lastOrNull false
+            val local = t - l.startMs
+            val s = l.scale.at(local)
+            val halfW = w * s * if (l.kind == Kind.TEXT) 0.06f * l.text.lines().maxOf { it.length }.coerceAtLeast(2)
+                else if (l.kind == Kind.IMAGE) 0.25f else 0.18f
+            val halfH = w * s * if (l.kind == Kind.TEXT) 0.07f * l.text.lines().size
+                else if (l.kind == Kind.IMAGE) 0.25f else 0.18f
+            abs(px - l.x.at(local) * w) <= halfW && abs(py - l.y.at(local) * h) <= halfH
+        }
+
     /** Fundido o destello centrado en el corte donde empieza cada clip. */
     private fun drawTransition(canvas: Canvas, w: Float, h: Float, t: Long, project: Project) {
         var cut = 0L

@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -33,6 +34,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlin.math.abs
 
 @Composable
@@ -46,7 +49,9 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
 
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
-        val observer = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_PAUSE) vm.playing = false }
+        val observer = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_PAUSE) { vm.playing = false; audio.values.forEach { it.pause() }; player.pause() }
+        }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
@@ -62,11 +67,24 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
             player.seekTo(clip.sourceMs(vm.playhead - p.clipStart(index)))
         } else player.clearMediaItems()
     }
-    // En pausa, el video sigue al cursor.
-    LaunchedEffect(vm.playhead, vm.playing, clip) {
-        if (!vm.playing && clip != null && !clip.isImage) {
-            player.pause()
-            player.seekTo(clip.sourceMs(vm.playhead - p.clipStart(index)))
+    // En pausa, el video sigue al cursor. Se espera cada cuadro antes de pedir el siguiente:
+    // si no, al arrastrar rápido cada búsqueda cancela la anterior y la imagen queda congelada.
+    LaunchedEffect(vm.playing) {
+        if (vm.playing) return@LaunchedEffect
+        player.pause()
+        snapshotFlow {
+            val proj = vm.project
+            val i = proj.clipIndexAt(vm.playhead)
+            proj.clips.getOrNull(i)?.takeIf { !it.isImage }?.let { it.uri to it.sourceMs(vm.playhead - proj.clipStart(i)) }
+        }.conflate().collect { target ->
+            val (uri, at) = target ?: return@collect
+            var waited = 0
+            while (waited < 600 && (player.currentMediaItem?.localConfiguration?.uri?.toString() != uri ||
+                    player.playbackState != Player.STATE_READY)) {
+                delay(15)
+                waited += 15
+            }
+            player.seekTo(at)
         }
     }
     LaunchedEffect(clip?.speed, clip?.volume) {
@@ -107,6 +125,8 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
                 else if (player.isPlaying) t = begin + ((player.currentPosition - c.trimMs) / c.speed).toLong().coerceAtLeast(0)
             }
             if (t >= begin + c.durMs) { t = begin + c.durMs; current = -1 }
+            val stop = vm.stopAt
+            if (stop != null && t >= stop) { t = stop; vm.stopAt = null; vm.playing = false }
             vm.playhead = t.coerceAtMost(proj.durationMs)
             if (t >= proj.durationMs) vm.playing = false
 
@@ -135,6 +155,13 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
         val boxH = boxW / ratio
         Box(
             Modifier.size(boxW, boxH).background(Color.Black).clipToBounds()
+                .pointerInput(Unit) {
+                    detectTapGestures { at ->
+                        val hit = vm.renderer.hit(at.x, at.y, size.width.toFloat(), size.height.toFloat(),
+                            vm.playhead, vm.project.layers)
+                        vm.select(hit?.id)
+                    }
+                }
                 .pointerInput(Unit) {
                     // Cada gesto nuevo crea un solo punto de deshacer.
                     awaitEachGesture {

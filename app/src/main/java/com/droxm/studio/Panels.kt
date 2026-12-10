@@ -75,6 +75,9 @@ fun ClipPanel(vm: EditorViewModel, c: Clip) {
                 TextButton(onClick = vm::colorToAll) { Text("Aplicar color a todos los clips") }
             }
             "Ajustes" -> {
+                if (c.isImage) Setting(vm, "Duración", c.durMs / 1000f, 0.5f..15f) { v ->
+                    vm.editClip { it.copy(durMs = (v * 1000).toLong()) }
+                }
                 Setting(vm, "Brillo", c.bright, -1f..1f) { v -> vm.editClip { it.copy(bright = v) } }
                 Setting(vm, "Contraste", c.contrast, 0.5f..1.5f) { v -> vm.editClip { it.copy(contrast = v) } }
                 Setting(vm, "Saturación", c.saturation, 0f..2f) { v -> vm.editClip { it.copy(saturation = v) } }
@@ -119,14 +122,18 @@ fun LayerPanel(vm: EditorViewModel, l: Layer) {
                 if (l.keyTimes.isEmpty()) {
                     Text("Agregá uno, movés el cursor y cambiás la capa: el resto se anima solo.",
                         fontSize = 12.sp, color = Muted)
-                } else Chips(Ease.entries, l.easeAt(t), { it.label }, vm::setEase)
+                } else {
+                    Chips(Ease.entries, l.easeAt(t), { it.label }, vm::setEase)
+                    TextButton(onClick = vm::playLayer) { Text("Ver animación") }
+                }
             }
             "Animación" -> {
                 val anims = if (l.kind == Kind.TEXT) Anim.entries else Anim.entries - Anim.TYPE
                 Text("Entrada", fontSize = 12.sp, color = Muted)
-                Chips(anims, l.animIn, { it.label }) { a -> vm.snapshot(); vm.editLayer { it.copy(animIn = a) } }
+                Chips(anims, l.animIn, { it.label }) { a -> vm.setAnim(a, true) }
                 Text("Salida", fontSize = 12.sp, color = Muted)
-                Chips(anims, l.animOut, { it.label }) { a -> vm.snapshot(); vm.editLayer { it.copy(animOut = a) } }
+                Chips(anims, l.animOut, { it.label }) { a -> vm.setAnim(a, false) }
+                TextButton(onClick = vm::playLayer) { Text("Ver la capa completa") }
             }
             else -> {
                 Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.SpaceBetween) {

@@ -151,7 +151,7 @@ data class Layer(
 }
 
 enum class Ratio(val label: String, val w: Int, val h: Int) {
-    VERTICAL("9:16", 720, 1280), WIDE("16:9", 1280, 720), SQUARE("1:1", 720, 720)
+    VERTICAL("9:16", 720, 1280), WIDE("16:9", 1280, 720), SQUARE("1:1", 720, 720), PORTRAIT("4:5", 720, 900)
 }
 
 data class Project(

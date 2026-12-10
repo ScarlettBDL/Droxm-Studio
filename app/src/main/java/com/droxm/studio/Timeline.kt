@@ -2,6 +2,7 @@ package com.droxm.studio
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -17,7 +18,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -45,23 +48,32 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
     val density = LocalDensity.current.density
     val scroll = rememberScrollState()
 
+    // Arrastrar mueve el tiempo, también en vertical entre capas; pellizcar hace zoom.
+    var carry by remember { mutableFloatStateOf(0f) }
     BoxWithConstraints(
-        modifier.clipToBounds().pointerInput(Unit) {
+        modifier.testTag("timeline").clipToBounds().pointerInput(Unit) {
             detectTransformGestures { _, pan, zoom, _ ->
                 dpPerSec = (dpPerSec * zoom).coerceIn(8f, 240f)
-                vm.playing = false
-                val ms = (pan.x / density / dpPerSec * 1000).toLong()
-                vm.playhead = (vm.playhead - ms).coerceIn(0, vm.project.durationMs)
+                carry -= pan.x / density / dpPerSec * 1000
+                val ms = carry.toLong()
+                carry -= ms
+                if (ms != 0L || zoom != 1f) vm.seek(vm.playhead + ms)
                 scroll.dispatchRawDelta(-pan.y)
             }
-        }.pointerInput(Unit) { detectTapGestures { vm.selected = null } }
+        }.pointerInput(Unit) {
+            detectTapGestures { at ->
+                // Tocar un hueco saca la selección y lleva el cursor a ese punto.
+                vm.select(null)
+                vm.seek(vm.playhead + ((at.x - size.width / 2f) / density / dpPerSec * 1000).toLong())
+            }
+        }
     ) {
         val screen = maxWidth
         val center = screen / 2
         fun x(ms: Long) = center + ((ms - vm.playhead) / 1000f * dpPerSec).dp
         fun w(ms: Long) = (ms / 1000f * dpPerSec).dp
 
-        Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = false).padding(vertical = 8.dp)) {
+        Column(Modifier.fillMaxSize().padding(top = 18.dp).verticalScroll(scroll, enabled = false).padding(bottom = 8.dp)) {
             Box(Modifier.fillMaxWidth().height(56.dp)) {
                 var start = 0L
                 vm.project.clips.forEach { c ->
@@ -69,7 +81,8 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                     val width = w(c.durMs)
                     start += c.durMs
                     if (left < screen && left + width > 0.dp) {
-                        Block(left, width, 56, Surface2, c.id == vm.selected, { vm.selected = c.id }) {
+                        Block(left, width, 56, Surface2, c.id == vm.selected, { vm.select(c.id) },
+                            handles = Handles(vm, dpPerSec, density)) {
                             vm.thumbs[c.uri]?.let {
                                 Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.85f)
                             }
@@ -89,7 +102,7 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
                                     vm.playing = false
-                                    vm.selected = l.id
+                                    vm.select(l.id)
                                     vm.snapshot()
                                     start = vm.selectedLayer?.startMs ?: 0
                                     moved = 0f
@@ -103,7 +116,8 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                             )
                         }
                         Block(x(l.startMs), w(l.durMs), 30, l.kind.color(), l.id == vm.selected,
-                            { vm.selected = l.id }, drag) {
+                            { vm.select(l.id) }, drag,
+                            handles = Handles(vm, dpPerSec, density)) {
                             Text(l.label(), color = Color.White, fontSize = 11.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 8.dp))
@@ -117,14 +131,26 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                 }
             }
         }
+        // Regla de tiempo: marcas cada tantos segundos según el zoom.
+        val step = when { dpPerSec >= 120 -> 1; dpPerSec >= 40 -> 2; dpPerSec >= 16 -> 5; else -> 15 }
+        val half = (screen.value / 2 / dpPerSec).toInt() + step
+        val now = (vm.playhead / 1000).toInt()
+        for (sec in (now - half).coerceAtLeast(0)..(now + half)) {
+            if (sec % step == 0 && sec * 1000L <= vm.project.durationMs) {
+                Text("%d:%02d".format(sec / 60, sec % 60), color = Muted, fontSize = 9.sp,
+                    modifier = Modifier.offset(x = x(sec * 1000L) - 8.dp))
+            }
+        }
         Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Color.White))
     }
 }
 
+private class Handles(val vm: EditorViewModel, val dpPerSec: Float, val density: Float)
+
 @Composable
 private fun Block(
-    left: androidx.compose.ui.unit.Dp, width: androidx.compose.ui.unit.Dp, height: Int,
-    color: Color, selected: Boolean, onClick: () -> Unit, extra: Modifier = Modifier, content: @Composable BoxScope.() -> Unit,
+    left: Dp, width: Dp, height: Int, color: Color, selected: Boolean, onClick: () -> Unit,
+    extra: Modifier = Modifier, handles: Handles, content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
     Box(
@@ -135,6 +161,30 @@ private fun Block(
             .then(if (selected) Modifier.border(2.dp, Color.White, shape) else Modifier)
             .clickable(onClick = onClick)
             .then(extra),
-        content = content,
-    )
+    ) {
+        content()
+        // Bordes para acortar o alargar.
+        if (selected) {
+            Handle(handles, true, Modifier.align(Alignment.CenterStart))
+            Handle(handles, false, Modifier.align(Alignment.CenterEnd))
+        }
+    }
+}
+
+@Composable
+private fun Handle(h: Handles, left: Boolean, modifier: Modifier) {
+    Box(
+        modifier.width(14.dp).fillMaxHeight().background(Color.White).testTag(if (left) "inicio" else "fin")
+            .pointerInput(h.dpPerSec) {
+                var carry = 0f
+                detectHorizontalDragGestures(onDragStart = { h.vm.playing = false; h.vm.snapshot(); carry = 0f }) { change, amount ->
+                    change.consume()
+                    carry += amount / h.density / h.dpPerSec * 1000
+                    val ms = carry.toLong()
+                    carry -= ms
+                    h.vm.resize(left, ms)
+                }
+            },
+        Alignment.Center,
+    ) { Box(Modifier.width(2.dp).height(12.dp).background(Color.Black)) }
 }
