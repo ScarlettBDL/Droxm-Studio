@@ -130,7 +130,7 @@ class UiTest {
             Clip(10, photo, true, 600_000, 0, 3000, 720, 1280),
             Clip(11, movie, false, 3000, 0, 3000, 720, 1280),
         )
-        val text = Layer(12, Kind.TEXT, 0, 4000, text = "Hola", scale = Prop(2f), fx = Fx.OUTLINE)
+        val text = Layer(12, Kind.TEXT, 0, 5000, text = "Hola", scale = Prop(2f), fx = Fx.OUTLINE)
         store.save(Entry(Info(5, "Demo"), Project(clips, listOf(text))))
 
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -190,6 +190,6 @@ class UiTest {
         val layer = saved.project.layers.single()
         assertEquals(Anim.ZOOM, layer.animIn)
         assertEquals(2, layer.keyTimes.size)
-        assertTrue("El borde no acortó la capa: ${layer.durMs}", layer.durMs < 4000)
+        assertTrue("El borde no acortó la capa: ${layer.durMs}", layer.durMs < 5000)
     }
 }
