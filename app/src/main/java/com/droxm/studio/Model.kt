@@ -93,9 +93,14 @@ data class Prop(val base: Float, val keys: List<Key> = emptyList()) {
         return Prop(if (rest.isEmpty()) old.v else base, rest)
     }
 
+    /** Keyframe del que sale el tramo donde cae [t]; pasado el último, el último tramo. */
+    fun segment(t: Long): Key? =
+        if (keys.isEmpty()) null
+        else keys[keys.indexOfLast { it.t <= t + KEY_SNAP_MS }.coerceIn(0, maxOf(keys.size - 2, 0))]
+
     /** Aplica la curva al tramo que contiene [t]. */
     fun ease(t: Long, e: Ease, bezier: Bezier? = null): Prop {
-        val target = keys.lastOrNull { it.t <= t + KEY_SNAP_MS } ?: return this
+        val target = segment(t) ?: return this
         return copy(keys = keys.map { if (it === target) it.copy(ease = e, bezier = bezier ?: it.bezier) else it })
     }
 
@@ -181,7 +186,8 @@ data class Layer(
     private val props get() = listOf(x, y, scale, rotation, alpha)
     val keyTimes get() = props.flatMap { p -> p.keys.map { it.t } }.distinct().sorted()
     fun hasKey(t: Long) = props.any { it.keyAt(t) != null }
-    fun easeAt(t: Long) = props.firstNotNullOfOrNull { p -> p.keys.lastOrNull { it.t <= t + KEY_SNAP_MS } }?.ease
+    fun segmentAt(t: Long) = props.firstNotNullOfOrNull { it.segment(t) }
+    fun easeAt(t: Long) = segmentAt(t)?.ease
 
     fun mapProps(f: (Prop) -> Prop) =
         copy(x = f(x), y = f(y), scale = f(scale), rotation = f(rotation), alpha = f(alpha))

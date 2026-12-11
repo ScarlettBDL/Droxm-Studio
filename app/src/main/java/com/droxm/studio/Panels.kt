@@ -240,7 +240,7 @@ private fun Keyframes(vm: EditorViewModel, l: Layer) {
         }
         TextButton(onClick = vm::removeAllKeys) { Text("Quitar todos") }
     }
-    Label("Curva desde el keyframe anterior al cursor")
+    Label("Curva del tramo donde está el cursor")
     val ease = l.easeAt(t)
     Chips(Ease.entries, ease, { it.label }, vm::setEase)
     if (ease == Ease.CUSTOM) CurveEditor(vm, l)
@@ -251,8 +251,7 @@ private fun Keyframes(vm: EditorViewModel, l: Layer) {
 @Composable
 private fun CurveEditor(vm: EditorViewModel, l: Layer) {
     val t = vm.localTime
-    val bezier = listOf(l.x, l.y, l.scale, l.rotation, l.alpha)
-        .firstNotNullOfOrNull { p -> p.keys.lastOrNull { it.t <= t + KEY_SNAP_MS } }?.bezier ?: Bezier()
+    val bezier = l.segmentAt(t)?.bezier ?: Bezier()
     val current by rememberUpdatedState(bezier)
     Text("Arrastrá los puntos", fontSize = 11.sp, color = Muted)
     Canvas(Modifier.size(150.dp).testTag("curva").clip(RoundedCornerShape(10.dp)).background(Surface2)

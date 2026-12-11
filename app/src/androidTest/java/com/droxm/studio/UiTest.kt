@@ -269,6 +269,7 @@ class UiTest {
             rule.onNode(hasSetTextAction()).performTextInput("hola esto es una prueba")
             rule.onNodeWithText("Aceptar").performClick()
             rule.onNodeWithText("Plantilla").performClick()
+            rule.waitForIdle()
             rule.mainClock.autoAdvance = false
             rule.onNodeWithText("Sube y cae").performClick()
             run(1200)
