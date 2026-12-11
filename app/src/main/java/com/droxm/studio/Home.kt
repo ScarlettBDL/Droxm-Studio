@@ -1,7 +1,6 @@
 package com.droxm.studio
 
 import android.graphics.BitmapFactory
-import android.text.format.DateUtils
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +30,17 @@ fun spent(ms: Long): String {
     }
 }
 
+private fun ago(time: Long): String {
+    val min = (System.currentTimeMillis() - time) / 60000
+    return when {
+        min < 1 -> "Recién"
+        min < 60 -> "Hace $min min"
+        min < 1440 -> "Hace ${min / 60} h"
+        min < 2880 -> "Ayer"
+        else -> "Hace ${min / 1440} días"
+    }
+}
+
 @Composable
 fun Home(vm: EditorViewModel) {
     var creating by remember { mutableStateOf(false) }
@@ -41,7 +51,7 @@ fun Home(vm: EditorViewModel) {
         Text("Droxm Studio", fontWeight = FontWeight.Bold, fontSize = 28.sp, modifier = Modifier.padding(top = 20.dp))
         Text(
             if (vm.projects.isEmpty()) "Tu primer video empieza acá"
-            else "${vm.projects.size} proyectos · ${spent(vm.projects.sumOf { it.info.workMs })} editando",
+            else "${vm.projects.size} ${if (vm.projects.size == 1) "proyecto" else "proyectos"} · ${spent(vm.projects.sumOf { it.info.workMs })} editando",
             color = Muted, fontSize = 13.sp,
         )
         Column(
@@ -104,7 +114,7 @@ private fun Card(vm: EditorViewModel, e: Entry, onRename: () -> Unit, onDelete: 
             Text(e.info.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${e.project.ratio.label} · ${e.project.durationMs / 1000} s · ${spent(e.info.workMs)} editando",
                 color = Muted, fontSize = 12.sp)
-            Text(DateUtils.getRelativeTimeSpanString(e.info.modified).toString(), color = Muted, fontSize = 11.sp)
+            Text(ago(e.info.modified), color = Muted, fontSize = 11.sp)
         }
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Opciones") }

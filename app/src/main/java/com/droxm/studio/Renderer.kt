@@ -63,7 +63,7 @@ class Renderer(private val context: Context) {
                 box(lines.maxOf { paint.measureText(it) } / 2, lines.size * paint.fontSpacing / 2)
             }
             Kind.IMAGE -> box(w * 0.25f * s, w * 0.25f * s)
-            Kind.SUBS -> box(w * 0.45f * s, w * 0.08f * s)
+            Kind.SUBS -> box(w * 0.45f * s, w * 0.1f * s)
             Kind.PATH -> if (l.points.isEmpty()) RectF() else RectF(
                 l.points.minOf { it.x } * w * s, l.points.minOf { it.y } * w * s,
                 l.points.maxOf { it.x } * w * s, l.points.maxOf { it.y } * w * s)
@@ -133,7 +133,7 @@ class Renderer(private val context: Context) {
             Kind.IMAGE -> drawImage(canvas, w * 0.25f * s, l)
             Kind.AUDIO -> Unit
             Kind.PATH -> drawPath(canvas, w, s, l)
-            Kind.SUBS -> drawWords(canvas, w, w * 0.08f * s, local + l.trimMs, l, alpha.coerceIn(0f, 1f))
+            Kind.SUBS -> drawWords(canvas, w, w * 0.105f * s, local + l.trimMs, l, alpha.coerceIn(0f, 1f))
             Kind.GROUP -> {
                 canvas.scale(s, s)
                 canvas.translate(-w / 2, -h / 2)

@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -55,16 +57,20 @@ fun Editor(vm: EditorViewModel) {
         onDispose { view.keepScreenOn = false }
     }
 
+    var open by remember(vm.selected, vm.multi != null) { mutableStateOf<String?>(null) }
+    val picker = rememberPickers(vm)
+
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TopBar(vm)
-        Preview(vm, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp))
+        Preview(vm, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), onAdd = picker.media)
         if (vm.draft != null) {
             DrawingBar(vm)
         } else {
             Transport(vm)
             ProgressBar(vm, Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(22.dp).testTag("progreso"))
-            Timeline(vm, Modifier.fillMaxWidth().height(140.dp))
-            Dock(vm)
+            // Con un panel abierto la línea se achica para no quitarle lugar al video.
+            Timeline(vm, Modifier.fillMaxWidth().height(if (open == null) 140.dp else 100.dp))
+            Dock(vm, picker, open) { open = it }
         }
     }
 
@@ -168,9 +174,7 @@ private fun ProgressBar(vm: EditorViewModel, modifier: Modifier) {
 
 /** Parte de abajo: una barra corta de herramientas, o el panel de la que se abrió. */
 @Composable
-private fun Dock(vm: EditorViewModel) {
-    var open by remember(vm.selected, vm.multi != null) { mutableStateOf<String?>(null) }
-    val picker = rememberPickers(vm)
+private fun Dock(vm: EditorViewModel, picker: Pickers, open: String?, onOpen: (String?) -> Unit) {
     var writing by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(Surface1)) {
@@ -178,11 +182,11 @@ private fun Dock(vm: EditorViewModel) {
         if (title != null) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                IconButton(onClick = { open = null }) { Icon(Icons.Rounded.Check, "Listo", tint = Accent) }
+                IconButton(onClick = { onOpen(null) }) { Icon(Icons.Rounded.Check, "Listo", tint = Accent) }
             }
-            Column(Modifier.fillMaxWidth().height(158.dp).verticalScroll(rememberScrollState())
+            Column(Modifier.fillMaxWidth().height(184.dp).verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-                PanelContent(vm, title, picker, onWrite = { writing = true }) { open = null }
+                PanelContent(vm, title, picker, onWrite = { writing = true }) { onOpen(null) }
             }
         } else {
             val tools = toolsFor(vm)
@@ -192,7 +196,7 @@ private fun Dock(vm: EditorViewModel) {
                         when (tool.label) {
                             "Medios" -> picker.media()
                             "Texto" -> writing = true
-                            else -> open = tool.label
+                            else -> onOpen(tool.label)
                         }
                     }
                 }
@@ -287,7 +291,7 @@ private fun DrawingBar(vm: EditorViewModel) {
         Swatches(d.color) { vm.draft = d.copy(color = it) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Grosor", fontSize = 12.sp, color = Muted, modifier = Modifier.width(60.dp))
-            Slider(d.stroke, { vm.draft = d.copy(stroke = it) }, valueRange = 0.003f..0.06f)
+            ThinSlider(d.stroke, 0.003f..0.06f, { vm.draft = vm.draft?.copy(stroke = it) }, Modifier.weight(1f))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             FilterChip(d.closed, { vm.draft = d.copy(closed = !d.closed) }, { Text("Cerrar") })
@@ -300,5 +304,36 @@ private fun DrawingBar(vm: EditorViewModel) {
             IconButton(onClick = { vm.draft = null }) { Icon(Icons.Rounded.Close, "Cancelar dibujo") }
             Pill("Listo", enabled = d.points.size > 1, onClick = vm::finishDrawing)
         }
+    }
+}
+
+/** Deslizador fino. Solo toma el dedo si se mueve de costado, para no pelear con el desplazamiento. */
+@Composable
+fun ThinSlider(
+    value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier, onFinished: () -> Unit = {},
+) {
+    val change by rememberUpdatedState(onChange)
+    val finished by rememberUpdatedState(onFinished)
+    val span = range.endInclusive - range.start
+    Canvas(modifier.height(32.dp)
+        .pointerInput(range) {
+            detectTapGestures {
+                change(range.start + (it.x / size.width).coerceIn(0f, 1f) * span)
+                finished()
+            }
+        }
+        .pointerInput(range) {
+            fun go(x: Float) = change(range.start + (x / size.width).coerceIn(0f, 1f) * span)
+            detectHorizontalDragGestures(
+                onDragStart = { go(it.x) }, onDragEnd = { finished() }, onDragCancel = { finished() },
+            ) { event, _ -> event.consume(); go(event.position.x) }
+        }) {
+        val pad = 8.dp.toPx()
+        val x = pad + (size.width - pad * 2) * ((value - range.start) / span).coerceIn(0f, 1f)
+        val y = size.height / 2
+        drawLine(Surface2, Offset(pad, y), Offset(size.width - pad, y), 3.dp.toPx(), StrokeCap.Round)
+        drawLine(Accent, Offset(pad, y), Offset(x, y), 3.dp.toPx(), StrokeCap.Round)
+        drawCircle(Color.White, 7.dp.toPx(), Offset(x, y))
     }
 }

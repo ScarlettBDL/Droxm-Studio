@@ -41,16 +41,21 @@ fun Swatches(current: Int, onPick: (Int) -> Unit) {
     }
 }
 
+/** Opciones en pastillas; las que no entran pasan al renglón siguiente. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> Chips(options: List<T>, selected: T?, label: (T) -> String, onPick: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 3.dp)) {
+private fun <T> Chips(
+    options: List<T>, selected: T?, label: (T) -> String, modifier: Modifier = Modifier.fillMaxWidth(), onPick: (T) -> Unit,
+) {
+    FlowRow(modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { option ->
             val on = option == selected
             Text(label(option), fontSize = 12.sp, color = if (on) Color.White else Muted,
-                modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50))
+                modifier = Modifier.clip(RoundedCornerShape(50))
                     .background(if (on) Accent else Surface2)
                     .clickable { onPick(option) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp))
         }
     }
 }
@@ -66,12 +71,11 @@ private fun Setting(
     var dragging by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(36.dp)) {
         Text(label, fontSize = 12.sp, color = Muted, modifier = Modifier.width(76.dp))
-        Slider(
-            value = value.coerceIn(range),
-            onValueChange = { if (!dragging) { vm.playing = false; vm.snapshot(); dragging = true }; onChange(it) },
-            onValueChangeFinished = { dragging = false },
-            valueRange = range,
-            modifier = Modifier.testTag(label),
+        ThinSlider(
+            value, range,
+            onChange = { if (!dragging) { vm.playing = false; vm.snapshot(); dragging = true }; onChange(it) },
+            modifier = Modifier.weight(1f).testTag(label),
+            onFinished = { dragging = false },
         )
     }
 }
@@ -242,8 +246,14 @@ private fun Keyframes(vm: EditorViewModel, l: Layer) {
     }
     Label("Curva del tramo donde está el cursor")
     val ease = l.easeAt(t)
-    Chips(Ease.entries, ease, { it.label }, vm::setEase)
-    if (ease == Ease.CUSTOM) CurveEditor(vm, l)
+    // La curva propia va al lado de las opciones para verla sin desplazar.
+    Row(verticalAlignment = Alignment.Top) {
+        if (ease == Ease.CUSTOM) {
+            CurveEditor(vm, l)
+            Spacer(Modifier.width(10.dp))
+        }
+        Chips(Ease.entries, ease, { it.label }, Modifier.weight(1f)) { vm.setEase(it) }
+    }
     TextButton(onClick = vm::playLayer) { Text("Ver animación") }
 }
 
@@ -253,8 +263,7 @@ private fun CurveEditor(vm: EditorViewModel, l: Layer) {
     val t = vm.localTime
     val bezier = l.segmentAt(t)?.bezier ?: Bezier()
     val current by rememberUpdatedState(bezier)
-    Text("Arrastrá los puntos", fontSize = 11.sp, color = Muted)
-    Canvas(Modifier.size(150.dp).testTag("curva").clip(RoundedCornerShape(10.dp)).background(Surface2)
+    Canvas(Modifier.size(128.dp).testTag("curva").clip(RoundedCornerShape(10.dp)).background(Surface2)
         .pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown()

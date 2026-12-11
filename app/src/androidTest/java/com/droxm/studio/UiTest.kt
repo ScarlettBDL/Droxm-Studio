@@ -31,6 +31,8 @@ class UiTest {
     }
 
     private fun shot(name: String) {
+        // Sin esto la captura puede salir antes de que se dibuje lo último.
+        if (rule.mainClock.autoAdvance) rule.waitForIdle()
         Thread.sleep(700)
         shell("mkdir -p /data/local/tmp/shots")
         shell("screencap -p /data/local/tmp/shots/$name.png")

@@ -15,8 +15,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +80,13 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
         fun x(ms: Long) = center + ((ms - vm.playhead) / 1000f * dpPerSec).dp
         fun w(ms: Long) = (ms / 1000f * dpPerSec).dp
 
+        // La capa elegida siempre queda a la vista.
+        val viewport = maxHeight
+        LaunchedEffect(vm.selected, viewport, scroll.maxValue) {
+            val i = vm.project.layers.indexOfFirst { it.id == vm.selected }
+            if (i >= 0) scroll.animateScrollTo(((18 + 56 + 36 * (i + 1) - viewport.value) * density).toInt().coerceAtLeast(0))
+        }
+
         Column(Modifier.fillMaxSize().padding(top = 18.dp).verticalScroll(scroll, enabled = false).padding(bottom = 8.dp)) {
             Box(Modifier.fillMaxWidth().height(56.dp)) {
                 var start = 0L
@@ -88,9 +97,7 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                     if (left < screen && left + width > 0.dp) {
                         Block(left, width, 56, Surface2, c.id == vm.selected, { vm.select(c.id) },
                             handles = Handles(vm, dpPerSec, density)) {
-                            vm.thumbs[c.uri]?.let {
-                                Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.85f)
-                            }
+                            vm.thumbs[c.uri]?.let { Filmstrip(it) }
                             Text("%.1fs".format(c.durMs / 1000f), color = Color.White, fontSize = 10.sp,
                                 modifier = Modifier.padding(4.dp).background(Color(0x99000000)).padding(horizontal = 3.dp))
                         }
@@ -125,7 +132,9 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                             handles = Handles(vm, dpPerSec, density)) {
                             Text(l.label(), color = Color.White, fontSize = 11.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 8.dp))
+                                modifier = Modifier.align(Alignment.CenterStart)
+                                    // Se corre para que el borde para recortar no tape el nombre.
+                                    .padding(horizontal = if (l.id == vm.selected) 18.dp else 8.dp))
                             l.keyTimes.filter { it in 0..l.durMs }.forEach { k ->
                                 Box(Modifier.align(Alignment.BottomStart)
                                     .offset(x = (w(k) - 4.dp).coerceAtLeast(0.dp), y = (-2).dp)
@@ -147,6 +156,21 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
             }
         }
         Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Color.White))
+    }
+}
+
+/** La miniatura repetida a lo largo del clip. */
+@Composable
+private fun Filmstrip(image: ImageBitmap) {
+    Canvas(Modifier.fillMaxSize()) {
+        val side = size.height.toInt().coerceAtLeast(1)
+        val crop = minOf(image.width, image.height)
+        val from = IntOffset((image.width - crop) / 2, (image.height - crop) / 2)
+        var x = 0
+        while (x < size.width) {
+            drawImage(image, from, IntSize(crop, crop), IntOffset(x, 0), IntSize(side, side))
+            x += side + 1
+        }
     }
 }
 

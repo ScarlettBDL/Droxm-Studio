@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -47,7 +48,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 @Composable
-fun Preview(vm: EditorViewModel, modifier: Modifier) {
+fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
     val context = LocalContext.current
     val player = remember { ExoPlayer.Builder(context).build() }
     val audio = remember { mutableMapOf<Long, ExoPlayer>() }
@@ -233,7 +234,10 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             if (clip == null) {
-                Text("Agregá un video o una foto", color = Muted)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Pill("+  Agregar video o foto", onClick = onAdd)
+                    Text("para empezar", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                }
             } else {
                 val cr = if (clip.width > 0 && clip.height > 0) clip.width.toFloat() / clip.height else ratio
                 val fit = if (cr > ratio) Modifier.size(boxW, boxW / cr) else Modifier.size(boxH * cr, boxH)
