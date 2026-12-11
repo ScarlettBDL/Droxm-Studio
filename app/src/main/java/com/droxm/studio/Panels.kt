@@ -121,7 +121,7 @@ fun PanelContent(
             Setting(vm, "Volumen", l.volume, 0f..1f) { v -> vm.editLayer { it.copy(volume = v) } }
         }
         "Velocidad" -> vm.selectedClip?.let { c ->
-            Chips(listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f), c.speed, { "${it}x".replace(".0x", "x") }, vm::setSpeed)
+            Chips(listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f), c.speed, { "${it}x".replace(".0x", "x") }, onPick = vm::setSpeed)
             Setting(vm, "Volumen", c.volume, 0f..1f) { v -> vm.editClip { it.copy(volume = v) } }
         }
         "Color" -> vm.selectedClip?.let { ClipColor(vm, it) }
