@@ -277,7 +277,9 @@ class UiTest {
             shot("14-subtitulos")
         }
         saved = Store(context).list().first().project
-        assertTrue(saved.layers.any { it.kind == Kind.PATH && it.points.size > 3 })
+        val drawn = saved.layers.single { it.kind == Kind.PATH }.points
+        // El trazo tiene que llegar hasta donde llegó el dedo.
+        assertTrue("Trazo cortado: $drawn", drawn.size > 8 && drawn.maxOf { it.x } - drawn.minOf { it.x } > 0.5f)
         val subs = saved.layers.single { it.kind == Kind.SUBS }
         assertEquals(5, subs.words.size)
         assertEquals(Template.JUMP, subs.template)

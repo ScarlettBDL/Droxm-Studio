@@ -164,7 +164,29 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
         Box(
             Modifier.size(boxW, boxH).background(Color.Black).clipToBounds().testTag("preview")
                 .pointerInput(Unit) {
-                    // Mientras se dibuja, los toques van al dibujo.
+                    detectTapGestures { at ->
+                        val hit = vm.renderer.hit(at.x, at.y, size.width.toFloat(), size.height.toFloat(),
+                            vm.playhead, vm.project.layers)
+                        if (vm.draft == null) vm.select(hit?.id)
+                    }
+                }
+                .pointerInput(Unit) {
+                    // Cada gesto nuevo crea un solo punto de deshacer.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        fresh = true
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, turn ->
+                        if (vm.draft != null || vm.targets.none { it.visibleAt(vm.playhead) }) return@detectTransformGestures
+                        if (fresh) { vm.playing = false; vm.snapshot(); fresh = false }
+                        vm.transform(pan.x / size.width, pan.y / size.height, zoom, turn)
+                    }
+                }
+                .pointerInput(Unit) {
+                    // Mientras se dibuja, los toques van al dibujo. Va último para recibir el dedo antes
+                    // que el gesto de mover capas.
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val d = vm.draft ?: return@awaitEachGesture
@@ -206,27 +228,6 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
                                 vm.draft = vm.draft?.copy(points = points)
                             }
                         }
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures { at ->
-                        val hit = vm.renderer.hit(at.x, at.y, size.width.toFloat(), size.height.toFloat(),
-                            vm.playhead, vm.project.layers)
-                        if (vm.draft == null) vm.select(hit?.id)
-                    }
-                }
-                .pointerInput(Unit) {
-                    // Cada gesto nuevo crea un solo punto de deshacer.
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        fresh = true
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, turn ->
-                        if (vm.draft != null || vm.targets.none { it.visibleAt(vm.playhead) }) return@detectTransformGestures
-                        if (fresh) { vm.playing = false; vm.snapshot(); fresh = false }
-                        vm.transform(pan.x / size.width, pan.y / size.height, zoom, turn)
                     }
                 },
             contentAlignment = Alignment.Center,
