@@ -44,12 +44,14 @@ fun Home(vm: EditorViewModel) {
             else "${vm.projects.size} proyectos · ${spent(vm.projects.sumOf { it.info.workMs })} editando",
             color = Muted, fontSize = 13.sp,
         )
-        Button(onClick = { creating = true },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp).height(64.dp),
-            shape = RoundedCornerShape(18.dp)) {
-            Icon(Icons.Rounded.Add, null)
-            Spacer(Modifier.width(8.dp))
-            Text("Nuevo proyecto", fontSize = 17.sp)
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 16.dp).clip(RoundedCornerShape(22.dp))
+                .background(AccentBrush).clickable { creating = true }.padding(vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(Icons.Rounded.AddCircle, null, Modifier.size(34.dp), tint = Color.White)
+            Spacer(Modifier.height(6.dp))
+            Text("Nuevo proyecto", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(vm.projects, key = { it.info.id }) { entry ->

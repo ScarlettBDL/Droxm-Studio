@@ -11,7 +11,7 @@ import kotlin.math.sin
 /** Curva del tramo que sale de un keyframe. */
 enum class Ease(val label: String) {
     LINEAR("Lineal"), IN("Acelera"), OUT("Frena"), IN_OUT("Suave"),
-    BOUNCE("Rebote"), ELASTIC("Elástico"), HOLD("Salto");
+    BOUNCE("Rebote"), ELASTIC("Elástico"), HOLD("Salto"), CUSTOM("Propia");
 
     fun apply(p: Float): Float = when (this) {
         LINEAR -> p
@@ -31,14 +31,34 @@ enum class Ease(val label: String) {
         ELASTIC -> if (p <= 0f || p >= 1f) p.coerceIn(0f, 1f)
             else 2f.pow(-10 * p) * sin((p * 10 - 0.75f) * (2 * PI.toFloat() / 3)) + 1
         HOLD -> if (p < 1f) 0f else 1f
+        CUSTOM -> p
     }
 }
 
 /** Tolerancia para considerar que el cursor está sobre un keyframe. */
 const val KEY_SNAP_MS = 60L
 
+/** Curva propia: los dos puntos de control de una Bézier cúbica de (0,0) a (1,1). */
+data class Bezier(val x1: Float = 0.4f, val y1: Float = 0f, val x2: Float = 0.2f, val y2: Float = 1f) {
+    private fun at(s: Float, a: Float, b: Float) = 3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
+
+    fun apply(p: Float): Float {
+        if (p <= 0f) return 0f
+        if (p >= 1f) return 1f
+        var low = 0f
+        var high = 1f
+        repeat(18) {
+            val mid = (low + high) / 2
+            if (at(mid, x1, x2) < p) low = mid else high = mid
+        }
+        return at((low + high) / 2, y1, y2)
+    }
+}
+
 /** Keyframe en tiempo local de la capa (ms desde su inicio). */
-data class Key(val t: Long, val v: Float, val ease: Ease = Ease.LINEAR)
+data class Key(val t: Long, val v: Float, val ease: Ease = Ease.LINEAR, val bezier: Bezier = Bezier()) {
+    fun progress(p: Float) = if (ease == Ease.CUSTOM) bezier.apply(p) else ease.apply(p)
+}
 
 /** Propiedad animable. Sin keyframes vale [base]. */
 data class Prop(val base: Float, val keys: List<Key> = emptyList()) {
@@ -50,7 +70,7 @@ data class Prop(val base: Float, val keys: List<Key> = emptyList()) {
             if (t <= b.t) {
                 val a = keys[i - 1]
                 val p = (t - a.t).toFloat() / (b.t - a.t).coerceAtLeast(1)
-                return a.v + (b.v - a.v) * a.ease.apply(p)
+                return a.v + (b.v - a.v) * a.progress(p)
             }
         }
         return keys.last().v
@@ -63,7 +83,7 @@ data class Prop(val base: Float, val keys: List<Key> = emptyList()) {
 
     fun addKey(t: Long, v: Float = at(t)): Prop {
         val old = keyAt(t)
-        val key = Key(old?.t ?: t, v, old?.ease ?: Ease.LINEAR)
+        val key = old?.copy(v = v) ?: Key(t, v)
         return copy(keys = (keys.filterNot { it === old } + key).sortedBy { it.t })
     }
 
@@ -74,9 +94,9 @@ data class Prop(val base: Float, val keys: List<Key> = emptyList()) {
     }
 
     /** Aplica la curva al tramo que contiene [t]. */
-    fun ease(t: Long, e: Ease): Prop {
+    fun ease(t: Long, e: Ease, bezier: Bezier? = null): Prop {
         val target = keys.lastOrNull { it.t <= t + KEY_SNAP_MS } ?: return this
-        return copy(keys = keys.map { if (it === target) it.copy(ease = e) else it })
+        return copy(keys = keys.map { if (it === target) it.copy(ease = e, bezier = bezier ?: it.bezier) else it })
     }
 
     fun shift(by: Long) = copy(keys = keys.map { it.copy(t = it.t - by) })
@@ -84,9 +104,21 @@ data class Prop(val base: Float, val keys: List<Key> = emptyList()) {
 
 enum class Filter(val label: String) { NONE("Normal"), BW("B/N"), SEPIA("Sepia"), WARM("Cálido"), COLD("Frío"), VIVID("Vívido"), INVERT("Negativo") }
 enum class Transition(val label: String) { NONE("Corte"), FADE("Fundido"), FLASH("Destello") }
-enum class Anim(val label: String) { NONE("Nada"), FADE("Fundido"), ZOOM("Zoom"), UP("Subir"), SIDE("Deslizar"), SPIN("Girar"), TYPE("Máquina") }
+enum class Anim(val label: String) { NONE("Nada"), FADE("Fundido"), ZOOM("Zoom"), UP("Subir"), FALL("Caer"), SIDE("Deslizar"), SPIN("Girar"), TYPE("Máquina") }
 enum class Font(val label: String, val family: String) { SANS("Normal", "sans-serif"), SERIF("Serif", "serif"), MONO("Mono", "monospace"), HAND("Manuscrita", "cursive"), COND("Angosta", "sans-serif-condensed") }
 enum class Fx(val label: String) { NONE("Ninguno"), SHADOW("Sombra"), GLOW("Brillo"), OUTLINE("Borde"), BOX("Fondo") }
+/** Plantillas de subtítulos. */
+enum class Template(val label: String) {
+    HIGHLIGHT("Resaltado"), BOX("Caja"), JUMP("Sube y cae"), RISE("Arriba"), KARAOKE("Karaoke"),
+    SINGLE("Una palabra"), APPEAR("Aparece"), NEON("Neón")
+}
+
+/** Una palabra de subtítulo; tiempos relativos al inicio original de la capa. */
+data class Word(val text: String, val startMs: Long, val endMs: Long)
+
+/** Punto de un dibujo, en anchos de pantalla y relativo al centro de la capa. */
+data class Pt(val x: Float, val y: Float, val smooth: Boolean = true)
+
 enum class Mask(val label: String) { NONE("Sin máscara"), CIRCLE("Círculo"), ROUNDED("Redondeada"), DIAMOND("Rombo") }
 
 data class Clip(
@@ -125,7 +157,7 @@ data class Clip(
     }
 }
 
-enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO }
+enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS }
 
 data class Layer(
     val id: Long, val kind: Kind,
@@ -137,6 +169,11 @@ data class Layer(
     val trimMs: Long = 0, val srcMs: Long = 0, val volume: Float = 1f,
     val font: Font = Font.SANS, val fx: Fx = Fx.NONE, val mask: Mask = Mask.NONE,
     val animIn: Anim = Anim.NONE, val animOut: Anim = Anim.NONE,
+    val points: List<Pt> = emptyList(), val stroke: Float = 0.012f, val filled: Boolean = false, val closed: Boolean = false,
+    val words: List<Word> = emptyList(), val template: Template = Template.HIGHLIGHT,
+    val highlight: Int = 0xFFFACC15.toInt(), val perLine: Int = 3,
+    /** Capas unidas; sus tiempos son relativos al grupo. */
+    val children: List<Layer> = emptyList(),
 ) {
     val endMs get() = startMs + durMs
     fun visibleAt(t: Long) = kind != Kind.AUDIO && t >= startMs && t < endMs
@@ -179,15 +216,7 @@ data class Project(
                 .put("bright", c.bright.toDouble()).put("contrast", c.contrast.toDouble())
                 .put("sat", c.saturation.toDouble()).put("trans", c.transition.name)
         }))
-        .put("layers", JSONArray(layers.map { l ->
-            JSONObject().put("id", l.id).put("kind", l.kind.name).put("start", l.startMs).put("dur", l.durMs)
-                .put("text", l.text).put("uri", l.uri).put("color", l.color)
-                .put("x", l.x.json()).put("y", l.y.json()).put("s", l.scale.json())
-                .put("r", l.rotation.json()).put("a", l.alpha.json())
-                .put("trim", l.trimMs).put("src", l.srcMs).put("vol", l.volume.toDouble())
-                .put("font", l.font.name).put("fx", l.fx.name).put("mask", l.mask.name)
-                .put("in", l.animIn.name).put("out", l.animOut.name)
-        }))
+        .put("layers", JSONArray(layers.map { it.json() }))
         .toString()
 
     companion object {
@@ -203,18 +232,42 @@ data class Project(
                         it.optDouble("contrast", 1.0).toFloat(), it.optDouble("sat", 1.0).toFloat(),
                         it.enum("trans", Transition.NONE))
                 },
-                layers = o.getJSONArray("layers").objects().map {
-                    Layer(it.getLong("id"), Kind.valueOf(it.getString("kind")), it.getLong("start"), it.getLong("dur"),
-                        it.getString("text"), it.getString("uri"), it.getInt("color"),
-                        prop(it.getJSONObject("x")), prop(it.getJSONObject("y")), prop(it.getJSONObject("s")),
-                        prop(it.getJSONObject("r")), prop(it.getJSONObject("a")),
-                        it.getLong("trim"), it.getLong("src"), it.getDouble("vol").toFloat(),
-                        it.enum("font", Font.SANS), it.enum("fx", Fx.NONE), it.enum("mask", Mask.NONE),
-                        it.enum("in", Anim.NONE), it.enum("out", Anim.NONE))
-                },
+                layers = o.getJSONArray("layers").objects().map { layer(it) },
                 ratio = Ratio.valueOf(o.getString("ratio")),
             )
         }
+
+        private fun Layer.json(): JSONObject = JSONObject()
+            .put("id", id).put("kind", kind.name).put("start", startMs).put("dur", durMs)
+            .put("text", text).put("uri", uri).put("color", color)
+            .put("x", x.json()).put("y", y.json()).put("s", scale.json())
+            .put("r", rotation.json()).put("a", alpha.json())
+            .put("trim", trimMs).put("src", srcMs).put("vol", volume.toDouble())
+            .put("font", font.name).put("fx", fx.name).put("mask", mask.name)
+            .put("in", animIn.name).put("out", animOut.name)
+            .put("stroke", stroke.toDouble()).put("filled", filled).put("closed", closed)
+            .put("template", template.name).put("highlight", highlight).put("perLine", perLine)
+            .put("points", JSONArray(points.map { JSONArray().put(it.x.toDouble()).put(it.y.toDouble()).put(it.smooth) }))
+            .put("words", JSONArray(words.map { JSONArray().put(it.text).put(it.startMs).put(it.endMs) }))
+            .put("children", JSONArray(children.map { it.json() }))
+
+        private fun JSONObject.arrays(key: String) =
+            optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONArray(it) } }.orEmpty()
+
+        private fun layer(o: JSONObject): Layer = Layer(
+            o.getLong("id"), Kind.valueOf(o.getString("kind")), o.getLong("start"), o.getLong("dur"),
+            o.getString("text"), o.getString("uri"), o.getInt("color"),
+            prop(o.getJSONObject("x")), prop(o.getJSONObject("y")), prop(o.getJSONObject("s")),
+            prop(o.getJSONObject("r")), prop(o.getJSONObject("a")),
+            o.getLong("trim"), o.getLong("src"), o.getDouble("vol").toFloat(),
+            o.enum("font", Font.SANS), o.enum("fx", Fx.NONE), o.enum("mask", Mask.NONE),
+            o.enum("in", Anim.NONE), o.enum("out", Anim.NONE),
+            o.arrays("points").map { Pt(it.getDouble(0).toFloat(), it.getDouble(1).toFloat(), it.getBoolean(2)) },
+            o.optDouble("stroke", 0.012).toFloat(), o.optBoolean("filled"), o.optBoolean("closed"),
+            o.arrays("words").map { Word(it.getString(0), it.getLong(1), it.getLong(2)) },
+            o.enum("template", Template.HIGHLIGHT), o.optInt("highlight", 0xFFFACC15.toInt()), o.optInt("perLine", 3),
+            o.optJSONArray("children")?.objects().orEmpty().map { layer(it) },
+        )
 
         private inline fun <reified T : Enum<T>> JSONObject.enum(key: String, default: T): T =
             enumValues<T>().find { it.name == optString(key) } ?: default
@@ -222,14 +275,21 @@ data class Project(
         private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
         private fun Prop.json() = JSONObject().put("b", base.toDouble())
-            .put("k", JSONArray(keys.map { JSONArray().put(it.t).put(it.v.toDouble()).put(it.ease.name) }))
+            .put("k", JSONArray(keys.map {
+                JSONArray().put(it.t).put(it.v.toDouble()).put(it.ease.name)
+                    .put(it.bezier.x1.toDouble()).put(it.bezier.y1.toDouble())
+                    .put(it.bezier.x2.toDouble()).put(it.bezier.y2.toDouble())
+            }))
 
         private fun prop(o: JSONObject): Prop {
             val k = o.getJSONArray("k")
             return Prop(o.getDouble("b").toFloat(), (0 until k.length()).map {
                 val p = k.getJSONArray(it)
+                val d = Bezier()
                 Key(p.getLong(0), p.getDouble(1).toFloat(),
-                    Ease.entries.find { e -> e.name == p.optString(2) } ?: Ease.LINEAR)
+                    Ease.entries.find { e -> e.name == p.optString(2) } ?: Ease.LINEAR,
+                    Bezier(p.optDouble(3, d.x1.toDouble()).toFloat(), p.optDouble(4, d.y1.toDouble()).toFloat(),
+                        p.optDouble(5, d.x2.toDouble()).toFloat(), p.optDouble(6, d.y2.toDouble()).toFloat()))
             })
         }
     }

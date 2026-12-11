@@ -11,12 +11,18 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -38,6 +44,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlin.math.abs
+import kotlin.math.hypot
 
 @Composable
 fun Preview(vm: EditorViewModel, modifier: Modifier) {
@@ -157,10 +164,55 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
         Box(
             Modifier.size(boxW, boxH).background(Color.Black).clipToBounds().testTag("preview")
                 .pointerInput(Unit) {
+                    // Mientras se dibuja, los toques van al dibujo.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val d = vm.draft ?: return@awaitEachGesture
+                        down.consume()
+                        val w = size.width.toFloat()
+                        fun point(p: Offset) = Pt(p.x / w, p.y / w)
+                        if (d.pencil) {
+                            var points = listOf(point(down.position))
+                            vm.draft = d.copy(points = points)
+                            drag(down.id) { change ->
+                                val next = point(change.position)
+                                val last = points.last()
+                                if (hypot(next.x - last.x, next.y - last.y) > 0.015f) {
+                                    points = points + next
+                                    vm.draft = vm.draft?.copy(points = points)
+                                }
+                                change.consume()
+                            }
+                        } else {
+                            // Tocar un punto lo agarra; tocar en otro lado crea uno nuevo.
+                            val at = point(down.position)
+                            var index = d.points.indexOfFirst { hypot(it.x - at.x, it.y - at.y) < 0.05f }
+                            val isNew = index < 0
+                            var points = if (isNew) d.points + at else d.points
+                            if (isNew) index = points.lastIndex
+                            vm.draft = d.copy(points = points)
+                            var moved = false
+                            drag(down.id) { change ->
+                                val next = point(change.position)
+                                if (moved || hypot(next.x - at.x, next.y - at.y) > 0.015f) {
+                                    moved = true
+                                    points = points.toMutableList().also { it[index] = next.copy(smooth = it[index].smooth) }
+                                    vm.draft = vm.draft?.copy(points = points)
+                                }
+                                change.consume()
+                            }
+                            if (!isNew && !moved) {
+                                points = points.toMutableList().also { it[index] = it[index].copy(smooth = !it[index].smooth) }
+                                vm.draft = vm.draft?.copy(points = points)
+                            }
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
                     detectTapGestures { at ->
                         val hit = vm.renderer.hit(at.x, at.y, size.width.toFloat(), size.height.toFloat(),
                             vm.playhead, vm.project.layers)
-                        vm.select(hit?.id)
+                        if (vm.draft == null) vm.select(hit?.id)
                     }
                 }
                 .pointerInput(Unit) {
@@ -172,8 +224,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
                 }
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoom, turn ->
-                        val l = vm.selectedLayer ?: return@detectTransformGestures
-                        if (!l.visibleAt(vm.playhead)) return@detectTransformGestures
+                        if (vm.draft != null || vm.targets.none { it.visibleAt(vm.playhead) }) return@detectTransformGestures
                         if (fresh) { vm.playing = false; vm.snapshot(); fresh = false }
                         vm.transform(pan.x / size.width, pan.y / size.height, zoom, turn)
                     }
@@ -207,6 +258,19 @@ fun Preview(vm: EditorViewModel, modifier: Modifier) {
             Canvas(Modifier.fillMaxSize()) {
                 drawIntoCanvas {
                     vm.renderer.draw(it.nativeCanvas, size.width, size.height, vm.playhead, vm.project)
+                }
+                // El dibujo en curso, con sus puntos para agarrarlos.
+                vm.draft?.let { d ->
+                    val path = android.graphics.Path()
+                    buildPath(path, d.points, d.closed, size.width)
+                    val shape = path.asComposePath()
+                    if (d.filled) drawPath(shape, Color(d.color))
+                    drawPath(shape, Color(d.color), style = Stroke(d.stroke * size.width, cap = StrokeCap.Round))
+                    if (!d.pencil) d.points.forEach { p ->
+                        val center = Offset(p.x * size.width, p.y * size.width)
+                        drawCircle(Color.White, 6.dp.toPx(), center)
+                        drawCircle(Accent, 4.dp.toPx(), center)
+                    }
                 }
             }
         }

@@ -36,6 +36,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var exporting by mutableStateOf<Int?>(null)
         private set
+    /** Capas marcadas en modo de selección múltiple; null cuando está apagado. */
+    var multi by mutableStateOf<Set<Long>?>(null)
+        private set
+    /** Dibujo en curso. */
+    var draft by mutableStateOf<Draft?>(null)
+    /** Texto de la tarea larga en curso (subtítulos). */
+    var working by mutableStateOf<String?>(null)
+        private set
     var message by mutableStateOf<String?>(null)
     val thumbs = mutableStateMapOf<String, ImageBitmap>()
 
@@ -55,6 +63,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val canRedo get() = future.isNotEmpty()
     val selectedClip get() = project.clips.find { it.id == selected }
     val selectedLayer get() = project.layers.find { it.id == selected }
+    /** Capas a las que se aplican los cambios: las marcadas o la elegida. */
+    val targets: List<Layer>
+        get() {
+            val ids = multi ?: setOfNotNull(selected)
+            return project.layers.filter { it.id in ids }
+        }
     /** Tiempo del cursor dentro de la capa elegida. */
     val localTime get() = selectedLayer?.let { (playhead - it.startMs).coerceIn(0, it.durMs) } ?: 0
 
@@ -88,6 +102,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val e = projects.find { it.info.id == id } ?: return
         history.clear(); future.clear(); thumbs.clear()
         playhead = 0; playing = false; selected = null; stopAt = null; dirty = false
+        multi = null; draft = null
         project = e.project
         info = e.info
         touched()
@@ -97,8 +112,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun close() {
         playing = false
         flush()
+        cancelWork()
         info = null
         selected = null
+        multi = null
+        draft = null
         projects = store.list()
     }
 
@@ -147,6 +165,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         playing = false
         set(p)
         if (selectedClip == null && selectedLayer == null) selected = null
+        multi = multi?.filter { id -> p.layers.any { it.id == id } }?.toSet()
         p.clips.forEach { loadThumb(it) }
     }
 
@@ -169,8 +188,23 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         dirty = true
     }
 
+    fun startMulti() {
+        multi = selectedLayer?.let { setOf(it.id) } ?: emptySet()
+        selected = null
+        playing = false
+    }
+
+    fun endMulti() { multi = null }
+
+    fun selectAll() { multi = project.layers.map { it.id }.toSet() }
+
     /** Elige una capa o clip. Si la capa no está en pantalla, lleva el cursor hasta ella. */
     fun select(id: Long?) {
+        val marked = multi
+        if (marked != null) {
+            if (id != null && project.layers.any { it.id == id }) multi = if (id in marked) marked - id else marked + id
+            return
+        }
         selected = id
         val l = selectedLayer ?: return
         if (playhead < l.startMs || playhead >= l.endMs) {
@@ -200,16 +234,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Pone la animación y la reproduce para que se vea. */
     fun setAnim(anim: Anim, entry: Boolean) {
-        val l = selectedLayer ?: return
+        val first = targets.minByOrNull { it.startMs } ?: return
         snapshot()
         editLayer { if (entry) it.copy(animIn = anim) else it.copy(animOut = anim) }
         if (anim == Anim.NONE) return
-        if (entry) playRange(l.startMs, l.startMs + 900)
-        else playRange(l.endMs - 900, l.endMs - 1)
+        if (entry) playRange(first.startMs, first.startMs + 900)
+        else playRange(first.endMs - 900, first.endMs - 1)
     }
 
     fun playLayer() {
-        val l = selectedLayer ?: return
+        val l = targets.firstOrNull() ?: return
         playRange(l.startMs, l.endMs - 1)
     }
 
@@ -308,10 +342,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         addLayer(Layer(newId(), Kind.AUDIO, start, minOf(dur, left), uri = uri.toString(), srcMs = dur))
     }
 
-    /** Cambia la capa elegida sin crear punto de deshacer (ver [snapshot]). */
+    /** Cambia las capas elegidas sin crear punto de deshacer (ver [snapshot]). */
     fun editLayer(f: (Layer) -> Layer) {
-        val id = selected ?: return
-        set(project.copy(layers = project.layers.map { if (it.id == id) f(it) else it }))
+        val ids = multi ?: setOfNotNull(selected)
+        if (ids.isEmpty()) return
+        set(project.copy(layers = project.layers.map { if (it.id in ids) f(it) else it }))
+    }
+
+    /** Un cambio suelto (un toque) sobre las capas elegidas, con deshacer. */
+    fun apply(f: (Layer) -> Layer) {
+        if (targets.isEmpty()) return
+        snapshot()
+        editLayer(f)
     }
 
     /** Arrastre de un borde en la línea de tiempo. No crea punto de deshacer (ver [snapshot]). */
@@ -400,10 +442,37 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setEase(e: Ease) {
+    fun setEase(e: Ease, bezier: Bezier? = null) {
         val t = localTime
         snapshot()
-        editLayer { layer -> layer.mapProps { it.ease(t, e) } }
+        editLayer { layer -> layer.mapProps { it.ease(t, e, bezier) } }
+    }
+
+    /** Mueve la curva propia mientras se arrastra (el punto de deshacer se crea antes). */
+    fun dragCurve(bezier: Bezier) {
+        val t = localTime
+        editLayer { layer -> layer.mapProps { it.ease(t, Ease.CUSTOM, bezier) } }
+    }
+
+    fun removeKeyAt(local: Long) {
+        snapshot()
+        editLayer { layer -> layer.mapProps { it.removeKey(local) } }
+    }
+
+    fun removeAllKeys() {
+        val l = selectedLayer ?: return
+        val t = localTime
+        snapshot()
+        editLayer {
+            // La capa se queda como se ve ahora.
+            it.copy(x = Prop(l.x.at(t)), y = Prop(l.y.at(t)), scale = Prop(l.scale.at(t)),
+                rotation = Prop(l.rotation.at(t)), alpha = Prop(l.alpha.at(t)))
+        }
+    }
+
+    fun seekKey(local: Long) {
+        val l = selectedLayer ?: return
+        seek(l.startMs + local)
     }
 
     fun jumpKey(step: Int) {
@@ -426,11 +495,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun delete() {
-        val id = selected ?: return
+        val ids = multi ?: setOfNotNull(selected)
+        if (ids.isEmpty()) return
         commit(project.copy(
-            clips = project.clips.filterNot { it.id == id },
-            layers = project.layers.filterNot { it.id == id }))
+            clips = project.clips.filterNot { it.id in ids },
+            layers = project.layers.filterNot { it.id in ids }))
         selected = null
+        multi = null
     }
 
     fun duplicate() {
@@ -438,9 +509,205 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val list = project.clips.toMutableList()
             list.add(list.indexOf(c) + 1, c.copy(id = newId()))
             commit(project.copy(clips = list))
+            return
         }
-        selectedLayer?.let { l -> addLayer(l.copy(id = newId())) }
+        val copies = targets.map { it.copy(id = newId()) }
+        if (copies.isEmpty()) return
+        commit(project.copy(layers = project.layers + copies))
+        if (multi != null) multi = copies.map { it.id }.toSet() else select(copies.single().id)
     }
+
+    // --- Cambios de tiempo sobre varias capas ---
+
+    fun sameStart() {
+        val start = targets.minOfOrNull { it.startMs } ?: return
+        apply { it.copy(startMs = start) }
+    }
+
+    fun sameDuration() {
+        val dur = targets.firstOrNull()?.durMs ?: return
+        apply { it.copy(durMs = if (it.kind == Kind.AUDIO) minOf(dur, it.srcMs - it.trimMs) else dur) }
+    }
+
+    /** Hace que entren una detrás de otra, con un pequeño desfase. */
+    fun stagger() {
+        val order = targets.sortedBy { it.startMs }
+        val start = order.firstOrNull()?.startMs ?: return
+        val index = order.mapIndexed { i, l -> l.id to i }.toMap()
+        apply { it.copy(startMs = start + index.getValue(it.id) * 300L) }
+    }
+
+    // --- Unir y separar ---
+
+    fun group() {
+        val chosen = targets.filter { it.kind != Kind.AUDIO }
+        if (chosen.size < 2) { message = "Elegí al menos dos capas visibles"; return }
+        val start = chosen.minOf { it.startMs }
+        val group = Layer(newId(), Kind.GROUP, start, chosen.maxOf { it.endMs } - start,
+            children = chosen.map { it.copy(startMs = it.startMs - start) })
+        val at = project.layers.indexOfLast { l -> chosen.any { it.id == l.id } }
+        val list = project.layers.toMutableList()
+        list[at] = group
+        list.removeAll { l -> chosen.any { it.id == l.id } }
+        commit(project.copy(layers = list))
+        multi = null
+        select(group.id)
+    }
+
+    fun ungroup() {
+        val g = selectedLayer?.takeIf { it.kind == Kind.GROUP } ?: return
+        val s = g.scale.at(localTime)
+        val turn = g.rotation.at(localTime)
+        val opacity = g.alpha.at(localTime)
+        val cx = g.x.at(localTime)
+        val cy = g.y.at(localTime)
+        val aspect = project.ratio.h.toFloat() / project.ratio.w
+        val rad = Math.toRadians(turn.toDouble())
+        val cos = kotlin.math.cos(rad).toFloat()
+        val sin = kotlin.math.sin(rad).toFloat()
+        fun Prop.map(f: (Float) -> Float) = copy(base = f(base), keys = keys.map { it.copy(v = f(it.v)) })
+        // Cada capa conserva dónde se veía dentro del grupo.
+        val free = g.children.map { c ->
+            val animated = c.x.keys.isNotEmpty() || c.y.keys.isNotEmpty()
+            var x = c.x
+            var y = c.y
+            if (!animated) {
+                val dx = (c.x.base - 0.5f) * s
+                val dy = (c.y.base - 0.5f) * s * aspect
+                x = Prop(cx + dx * cos - dy * sin)
+                y = Prop(cy + (dx * sin + dy * cos) / aspect)
+            } else {
+                x = x.map { cx + (it - 0.5f) * s }
+                y = y.map { cy + (it - 0.5f) * s }
+            }
+            c.copy(id = newId(), startMs = g.startMs + c.startMs, x = x, y = y,
+                scale = c.scale.map { it * s }, rotation = c.rotation.map { it + turn }, alpha = c.alpha.map { it * opacity })
+        }
+        commit(project.copy(layers = project.layers.flatMap { if (it.id == g.id) free else listOf(it) }))
+        selected = null
+        multi = free.map { it.id }.toSet()
+    }
+
+    // --- Dibujo ---
+
+    fun startDrawing(pencil: Boolean) {
+        playing = false
+        selected = null
+        multi = null
+        draft = Draft(pencil = pencil, color = 0xFFFFFFFF.toInt())
+    }
+
+    /** Abre los puntos de un dibujo ya hecho para moverlos. */
+    fun editPoints() {
+        val l = selectedLayer?.takeIf { it.kind == Kind.PATH } ?: return
+        playing = false
+        val t = localTime
+        val aspect = project.ratio.h.toFloat() / project.ratio.w
+        val rad = Math.toRadians(l.rotation.at(t).toDouble())
+        val cos = kotlin.math.cos(rad).toFloat()
+        val sin = kotlin.math.sin(rad).toFloat()
+        val s = l.scale.at(t)
+        val points = l.points.map {
+            Pt(l.x.at(t) + (it.x * cos - it.y * sin) * s, l.y.at(t) * aspect + (it.x * sin + it.y * cos) * s, it.smooth)
+        }
+        draft = Draft(false, points, l.color, l.stroke, l.filled, l.closed, l.id)
+    }
+
+    fun finishDrawing() {
+        val d = draft ?: return
+        draft = null
+        if (d.points.size < 2) return
+        val aspect = project.ratio.h.toFloat() / project.ratio.w
+        val old = d.editing?.let { id -> project.layers.find { it.id == id } }
+        if (old != null) {
+            val t = (playhead - old.startMs).coerceIn(0, old.durMs)
+            val rad = Math.toRadians(-old.rotation.at(t).toDouble())
+            val cos = kotlin.math.cos(rad).toFloat()
+            val sin = kotlin.math.sin(rad).toFloat()
+            val s = old.scale.at(t).coerceAtLeast(0.01f)
+            val points = d.points.map {
+                val dx = it.x - old.x.at(t)
+                val dy = it.y - old.y.at(t) * aspect
+                Pt((dx * cos - dy * sin) / s, (dx * sin + dy * cos) / s, it.smooth)
+            }
+            commit(project.copy(layers = project.layers.map {
+                if (it.id == old.id) it.copy(points = points, color = d.color, stroke = d.stroke, filled = d.filled, closed = d.closed)
+                else it
+            }))
+            select(old.id)
+            return
+        }
+        val cx = (d.points.minOf { it.x } + d.points.maxOf { it.x }) / 2
+        val cy = (d.points.minOf { it.y } + d.points.maxOf { it.y }) / 2
+        addLayer(Layer(newId(), Kind.PATH, newStart(), 3000, color = d.color, x = Prop(cx), y = Prop(cy / aspect),
+            points = d.points.map { it.copy(x = it.x - cx, y = it.y - cy) },
+            stroke = d.stroke, filled = d.filled, closed = d.closed))
+    }
+
+    // --- Subtítulos ---
+
+    private var workJob: Job? = null
+
+    fun cancelWork() {
+        workJob?.cancel()
+        workJob = null
+        working = null
+    }
+
+    private fun addSubtitles(words: List<Word>, start: Long, dur: Long) {
+        multi = null
+        addLayer(Layer(newId(), Kind.SUBS, start, dur, words = words, y = Prop(0.76f)))
+    }
+
+    /** Reparte un texto escrito a mano a lo largo del video desde el cursor. */
+    fun manualSubtitles(text: String) {
+        val list = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (list.isEmpty()) return
+        val start = newStart()
+        val room = (project.durationMs - start).takeIf { it > 500 } ?: (list.size * 400L)
+        val each = (room / list.size).coerceIn(150, 600)
+        addSubtitles(list.mapIndexed { i, w -> Word(w, i * each, (i + 1) * each) }, start, maxOf(each * list.size + 300, 500))
+    }
+
+    /** Escucha las voces y crea los subtítulos. [fromVideo]: videos de la línea de tiempo o pistas de audio. */
+    fun autoSubtitles(lang: Lang, fromVideo: Boolean) {
+        if (working != null) return
+        playing = false
+        val snapshot = project
+        val target = info?.id
+        val sources = if (fromVideo) {
+            snapshot.clips.mapIndexedNotNull { i, c ->
+                if (c.isImage) null
+                else Source(c.uri, c.trimMs, c.sourceMs(c.durMs), snapshot.clipStart(i), c.speed)
+            }
+        } else {
+            snapshot.layers.filter { it.kind == Kind.AUDIO }
+                .map { Source(it.uri, it.trimMs, it.trimMs + it.durMs, it.startMs, 1f) }
+        }
+        if (sources.isEmpty()) {
+            message = if (fromVideo) "No hay videos en la línea de tiempo" else "No hay pistas de audio"
+            return
+        }
+        working = "Preparando…"
+        workJob = viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    Transcriber.run(getApplication(), lang, sources, check = { ensureActive() }) { text -> working = text }
+                }
+            }
+            if (!isActive || info?.id != target) return@launch
+            working = null
+            result.onSuccess { words ->
+                if (words.isEmpty()) message = "No se reconoció ninguna voz"
+                else addSubtitles(words, 0, maxOf(project.durationMs, words.last().endMs + 500))
+            }.onFailure {
+                message = "No se pudieron crear los subtítulos: ${it.message}"
+            }
+        }
+    }
+
+    /** Cambia el texto de una palabra; si queda vacío, se quita. */
+    fun setWords(words: List<Word>) = apply { if (it.kind == Kind.SUBS) it.copy(words = words) else it }
 
     fun move(step: Int) {
         val c = selectedClip ?: return
@@ -536,7 +803,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        cancelWork()
         flush()
         exporter.cancel()
     }
 }
+
+/** Dibujo en curso: puntos en anchos de pantalla, absolutos. */
+data class Draft(
+    val pencil: Boolean,
+    val points: List<Pt> = emptyList(),
+    val color: Int,
+    val stroke: Float = 0.012f,
+    val filled: Boolean = false,
+    val closed: Boolean = false,
+    val editing: Long? = null,
+)

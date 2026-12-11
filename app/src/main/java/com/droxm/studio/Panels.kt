@@ -1,10 +1,15 @@
 package com.droxm.studio
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -12,21 +17,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private val palette = listOf(0xFFFFFFFF, 0xFF000000, 0xFF8B5CF6, 0xFFEC4899, 0xFFEF4444,
-    0xFFF59E0B, 0xFF10B981, 0xFF3B82F6).map { it.toInt() }
+    0xFFFACC15, 0xFF10B981, 0xFF3B82F6).map { it.toInt() }
 
 @Composable
-private fun Panel(tabs: List<String>, content: @Composable ColumnScope.(String) -> Unit) {
-    var chosen by remember { mutableStateOf(tabs.first()) }
-    val tab = if (chosen in tabs) chosen else tabs.first()
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
-        Chips(tabs, tab, { it }) { chosen = it }
-        Column(Modifier.height(112.dp).verticalScroll(rememberScrollState()).padding(top = 6.dp)) { content(tab) }
+fun Swatches(current: Int, onPick: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.SpaceBetween) {
+        palette.forEach { c ->
+            Box(Modifier.size(28.dp).clip(CircleShape).background(Color(c))
+                .border(2.dp, if (current == c) Accent else Surface2, CircleShape)
+                .clickable { onPick(c) })
+        }
     }
 }
 
@@ -39,10 +50,13 @@ private fun <T> Chips(options: List<T>, selected: T?, label: (T) -> String, onPi
                 modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50))
                     .background(if (on) Accent else Surface2)
                     .clickable { onPick(option) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp))
+                    .padding(horizontal = 12.dp, vertical = 7.dp))
         }
     }
 }
+
+@Composable
+private fun Label(text: String) = Text(text, fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
 
 /** Deslizador que guarda un solo punto de deshacer por arrastre. */
 @Composable
@@ -50,7 +64,7 @@ private fun Setting(
     vm: EditorViewModel, label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit,
 ) {
     var dragging by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(34.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(36.dp)) {
         Text(label, fontSize = 12.sp, color = Muted, modifier = Modifier.width(76.dp))
         Slider(
             value = value.coerceIn(range),
@@ -62,98 +76,323 @@ private fun Setting(
     }
 }
 
+private class Action(val label: String, val icon: ImageVector, val run: () -> Unit)
+
+/** Acciones en cuadrícula de cuatro. */
 @Composable
-fun ClipPanel(vm: EditorViewModel, c: Clip) {
-    val tabs = if (c.isImage) listOf("Filtro", "Ajustes", "Transición")
-    else listOf("Velocidad", "Filtro", "Ajustes", "Transición")
-    Panel(tabs) { tab ->
-        when (tab) {
-            "Velocidad" -> {
-                Chips(listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f), c.speed, { "${it}x".replace(".0x", "x") }, vm::setSpeed)
-                Setting(vm, "Volumen", c.volume, 0f..1f) { v -> vm.editClip { it.copy(volume = v) } }
-            }
-            "Filtro" -> {
-                Chips(Filter.entries, c.filter, { it.label }) { f -> vm.snapshot(); vm.editClip { it.copy(filter = f) } }
-                TextButton(onClick = vm::colorToAll) { Text("Aplicar color a todos los clips") }
-            }
-            "Ajustes" -> {
-                if (c.isImage) Setting(vm, "Duración", c.durMs / 1000f, 0.5f..15f) { v ->
-                    vm.editClip { it.copy(durMs = (v * 1000).toLong()) }
-                }
-                Setting(vm, "Brillo", c.bright, -1f..1f) { v -> vm.editClip { it.copy(bright = v) } }
-                Setting(vm, "Contraste", c.contrast, 0.5f..1.5f) { v -> vm.editClip { it.copy(contrast = v) } }
-                Setting(vm, "Saturación", c.saturation, 0f..2f) { v -> vm.editClip { it.copy(saturation = v) } }
-            }
-            else -> {
-                Text("Al entrar a este clip", fontSize = 12.sp, color = Muted)
-                Chips(Transition.entries, c.transition, { it.label }) { t ->
-                    vm.snapshot(); vm.editClip { it.copy(transition = t) }
-                }
-            }
+private fun Actions(actions: List<Action>) {
+    actions.chunked(4).forEach { row ->
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+            row.forEach { ToolButton(it.icon, it.label, it.run) }
+            repeat(4 - row.size) { Spacer(Modifier.width(72.dp)) }
         }
     }
 }
 
 @Composable
-fun LayerPanel(vm: EditorViewModel, l: Layer) {
-    if (l.kind == Kind.AUDIO) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+fun PanelContent(
+    vm: EditorViewModel, title: String, picker: Pickers, onWrite: () -> Unit, onClose: () -> Unit,
+) {
+    when (title) {
+        "Elementos" -> Actions(listOf(
+            Action("Imagen", Icons.Rounded.Image) { onClose(); picker.image() },
+            Action("Lápiz", Icons.Rounded.Draw) { onClose(); vm.startDrawing(true) },
+            Action("Puntos", Icons.Rounded.Polyline) { onClose(); vm.startDrawing(false) },
+            Action("Cuadrado", Icons.Rounded.CropSquare) { onClose(); vm.addShape(Kind.RECT) },
+            Action("Círculo", Icons.Rounded.RadioButtonUnchecked) { onClose(); vm.addShape(Kind.CIRCLE) },
+            Action("Triángulo", Icons.Rounded.ChangeHistory) { onClose(); vm.addShape(Kind.TRIANGLE) },
+            Action("Estrella", Icons.Rounded.StarOutline) { onClose(); vm.addShape(Kind.STAR) },
+        ))
+        "Audio" -> Actions(listOf(
+            Action("Elegir", Icons.Rounded.LibraryMusic) { onClose(); picker.music() },
+        ))
+        "Subtítulos" -> NewSubtitles(vm, onClose)
+        "Plantilla" -> vm.selectedLayer?.let { SubtitleStyle(vm, it) }
+        "Palabras" -> vm.selectedLayer?.let { WordEditor(vm, it) }
+        "Estilo" -> Style(vm)
+        "Animar" -> Animations(vm)
+        "Ajustar" -> Adjust(vm)
+        "Keyframes" -> vm.selectedLayer?.let { Keyframes(vm, it) }
+        "Volumen" -> vm.selectedLayer?.let { l ->
             Setting(vm, "Volumen", l.volume, 0f..1f) { v -> vm.editLayer { it.copy(volume = v) } }
         }
-        return
-    }
-    Panel(listOf("Mover", "Keyframes", "Animación", "Estilo")) { tab ->
-        val t = vm.localTime
-        when (tab) {
-            "Mover" -> {
-                fun set(f: (Layer, Long) -> Layer) = vm.editLayer { f(it, vm.playhead - it.startMs) }
-                Setting(vm, "Tamaño", l.scale.at(t), 0.1f..4f) { v -> set { it, at -> it.copy(scale = it.scale.with(at, v)) } }
-                Setting(vm, "Rotación", l.rotation.at(t), -180f..180f) { v -> set { it, at -> it.copy(rotation = it.rotation.with(at, v)) } }
-                Setting(vm, "Opacidad", l.alpha.at(t), 0f..1f) { v -> set { it, at -> it.copy(alpha = it.alpha.with(at, v)) } }
-            }
-            "Keyframes" -> {
-                Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-                    IconButton(onClick = { vm.jumpKey(-1) }) { Icon(Icons.Rounded.SkipPrevious, "Keyframe anterior") }
-                    Button(onClick = vm::toggleKey) {
-                        Box(Modifier.size(9.dp).rotate(45f).background(Color.White))
-                        Spacer(Modifier.width(10.dp))
-                        Text(if (l.hasKey(t)) "Quitar" else "Agregar")
-                    }
-                    IconButton(onClick = { vm.jumpKey(1) }) { Icon(Icons.Rounded.SkipNext, "Keyframe siguiente") }
-                }
-                if (l.keyTimes.isEmpty()) {
-                    Text("Agregá uno, movés el cursor y cambiás la capa: el resto se anima solo.",
-                        fontSize = 12.sp, color = Muted)
-                } else {
-                    Chips(Ease.entries, l.easeAt(t), { it.label }, vm::setEase)
-                    TextButton(onClick = vm::playLayer) { Text("Ver animación") }
-                }
-            }
-            "Animación" -> {
-                val anims = if (l.kind == Kind.TEXT) Anim.entries else Anim.entries - Anim.TYPE
-                Text("Entrada", fontSize = 12.sp, color = Muted)
-                Chips(anims, l.animIn, { it.label }) { a -> vm.setAnim(a, true) }
-                Text("Salida", fontSize = 12.sp, color = Muted)
-                Chips(anims, l.animOut, { it.label }) { a -> vm.setAnim(a, false) }
-                TextButton(onClick = vm::playLayer) { Text("Ver la capa completa") }
-            }
-            else -> {
-                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.SpaceBetween) {
-                    palette.forEach { c ->
-                        Box(Modifier.size(28.dp).clip(CircleShape).background(Color(c))
-                            .border(2.dp, if (l.color == c) Accent else Surface2, CircleShape)
-                            .clickable { vm.snapshot(); vm.editLayer { it.copy(color = c) } })
-                    }
-                }
-                val effects = if (l.kind == Kind.TEXT) Fx.entries else Fx.entries - Fx.BOX
-                Chips(effects, l.fx, { it.label }) { f -> vm.snapshot(); vm.editLayer { it.copy(fx = f) } }
-                if (l.kind == Kind.TEXT) Chips(Font.entries, l.font, { it.label }) { f ->
-                    vm.snapshot(); vm.editLayer { it.copy(font = f) }
-                }
-                if (l.kind == Kind.IMAGE) Chips(Mask.entries, l.mask, { it.label }) { m ->
-                    vm.snapshot(); vm.editLayer { it.copy(mask = m) }
-                }
+        "Velocidad" -> vm.selectedClip?.let { c ->
+            Chips(listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f), c.speed, { "${it}x".replace(".0x", "x") }, vm::setSpeed)
+            Setting(vm, "Volumen", c.volume, 0f..1f) { v -> vm.editClip { it.copy(volume = v) } }
+        }
+        "Color" -> vm.selectedClip?.let { ClipColor(vm, it) }
+        "Transición" -> vm.selectedClip?.let { c ->
+            Label("Al entrar a este clip")
+            Chips(Transition.entries, c.transition, { it.label }) { t -> vm.snapshot(); vm.editClip { it.copy(transition = t) } }
+            if (c.isImage) Setting(vm, "Duración", c.durMs / 1000f, 0.5f..15f) { v ->
+                vm.editClip { it.copy(durMs = (v * 1000).toLong()) }
             }
         }
+        "Unir" -> {
+            Text("Las capas unidas se mueven, animan y duran como una sola.", fontSize = 12.sp, color = Muted)
+            Spacer(Modifier.height(10.dp))
+            Pill("Unir ${vm.targets.size} capas", enabled = vm.targets.size > 1) { vm.group() }
+        }
+        "Más" -> More(vm, onWrite, onClose)
     }
+}
+
+@Composable
+private fun ClipColor(vm: EditorViewModel, c: Clip) {
+    Chips(Filter.entries, c.filter, { it.label }) { f -> vm.snapshot(); vm.editClip { it.copy(filter = f) } }
+    Setting(vm, "Brillo", c.bright, -1f..1f) { v -> vm.editClip { it.copy(bright = v) } }
+    Setting(vm, "Contraste", c.contrast, 0.5f..1.5f) { v -> vm.editClip { it.copy(contrast = v) } }
+    Setting(vm, "Saturación", c.saturation, 0f..2f) { v -> vm.editClip { it.copy(saturation = v) } }
+    TextButton(onClick = vm::colorToAll) { Text("Aplicar a todos los clips") }
+}
+
+@Composable
+private fun Hint(vm: EditorViewModel): Boolean {
+    if (vm.targets.isNotEmpty()) return false
+    Text("Tocá las capas en la línea de tiempo para marcarlas.", fontSize = 13.sp, color = Muted)
+    TextButton(onClick = vm::selectAll) { Text("Marcar todas") }
+    return true
+}
+
+@Composable
+private fun Style(vm: EditorViewModel) {
+    if (Hint(vm)) return
+    val list = vm.targets
+    val l = list.first()
+    var editing by remember { mutableStateOf(false) }
+    if (vm.multi == null && l.kind == Kind.TEXT) TextButton(onClick = { editing = true }) {
+        Icon(Icons.Rounded.Edit, null, Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Editar texto")
+    }
+    if (vm.multi == null && l.kind == Kind.PATH) {
+        TextButton(onClick = vm::editPoints) { Text("Editar puntos") }
+        Setting(vm, "Grosor", l.stroke, 0.003f..0.06f) { v -> vm.editLayer { it.copy(stroke = v) } }
+    }
+    Swatches(l.color) { c -> vm.apply { it.copy(color = c) } }
+    val textual = list.any { it.kind == Kind.TEXT || it.kind == Kind.SUBS }
+    if (list.none { it.kind == Kind.GROUP || it.kind == Kind.SUBS }) {
+        Label("Efecto")
+        Chips(if (list.all { it.kind == Kind.TEXT }) Fx.entries else Fx.entries - Fx.BOX, l.fx, { it.label }) { f ->
+            vm.apply { it.copy(fx = f) }
+        }
+    }
+    if (textual) {
+        Label("Letra")
+        Chips(Font.entries, l.font, { it.label }) { f -> vm.apply { it.copy(font = f) } }
+    }
+    if (list.any { it.kind == Kind.IMAGE }) {
+        Label("Máscara")
+        Chips(Mask.entries, l.mask, { it.label }) { m -> vm.apply { it.copy(mask = m) } }
+    }
+    if (editing) TextDialog("Texto", l.text, { editing = false }) { v -> vm.apply { it.copy(text = v) }; editing = false }
+}
+
+@Composable
+private fun Animations(vm: EditorViewModel) {
+    if (Hint(vm)) return
+    val l = vm.targets.first()
+    val anims = if (vm.targets.all { it.kind == Kind.TEXT }) Anim.entries else Anim.entries - Anim.TYPE
+    Label("Entrada")
+    Chips(anims, l.animIn, { it.label }) { a -> vm.setAnim(a, true) }
+    Label("Salida")
+    Chips(anims, l.animOut, { it.label }) { a -> vm.setAnim(a, false) }
+    TextButton(onClick = vm::playLayer) { Text("Ver completa") }
+}
+
+/** Tamaño, giro y opacidad. Con varias marcadas se aplica a todas. */
+@Composable
+private fun Adjust(vm: EditorViewModel) {
+    if (Hint(vm)) return
+    val first = vm.targets.first()
+    val t = (vm.playhead - first.startMs).coerceIn(0, first.durMs)
+    fun set(f: (Layer, Long) -> Layer) = vm.editLayer { f(it, (vm.playhead - it.startMs).coerceIn(0, it.durMs)) }
+    Setting(vm, "Tamaño", first.scale.at(t), 0.1f..4f) { v -> set { it, at -> it.copy(scale = it.scale.with(at, v)) } }
+    Setting(vm, "Rotación", first.rotation.at(t), -180f..180f) { v -> set { it, at -> it.copy(rotation = it.rotation.with(at, v)) } }
+    Setting(vm, "Opacidad", first.alpha.at(t), 0f..1f) { v -> set { it, at -> it.copy(alpha = it.alpha.with(at, v)) } }
+}
+
+@Composable
+private fun Keyframes(vm: EditorViewModel, l: Layer) {
+    val t = vm.localTime
+    val here = l.hasKey(t)
+    Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
+        IconButton(onClick = { vm.jumpKey(-1) }) { Icon(Icons.Rounded.SkipPrevious, "Keyframe anterior") }
+        Pill(if (here) "◆ Quitar este" else "◆ Agregar", onClick = vm::toggleKey)
+        IconButton(onClick = { vm.jumpKey(1) }) { Icon(Icons.Rounded.SkipNext, "Keyframe siguiente") }
+    }
+    if (l.keyTimes.isEmpty()) {
+        Text("Agregá uno, mové el cursor y cambiá la capa: el resto se anima solo.", fontSize = 12.sp, color = Muted)
+        return
+    }
+    // Cada keyframe se puede visitar o borrar.
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        l.keyTimes.forEach { k ->
+            Row(Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50)).background(Surface2)
+                .clickable { vm.seekKey(k) }.padding(start = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(7.dp).rotate(45f).background(Accent))
+                Text("  %.1fs".format(k / 1000f), fontSize = 12.sp)
+                Icon(Icons.Rounded.Close, "Quitar keyframe",
+                    Modifier.clickable { vm.removeKeyAt(k) }.padding(7.dp).size(14.dp))
+            }
+        }
+        TextButton(onClick = vm::removeAllKeys) { Text("Quitar todos") }
+    }
+    Label("Curva desde el keyframe anterior al cursor")
+    val ease = l.easeAt(t)
+    Chips(Ease.entries, ease, { it.label }, vm::setEase)
+    if (ease == Ease.CUSTOM) CurveEditor(vm, l)
+    TextButton(onClick = vm::playLayer) { Text("Ver animación") }
+}
+
+/** Curva Bézier con dos manijas, como en Alight Motion. */
+@Composable
+private fun CurveEditor(vm: EditorViewModel, l: Layer) {
+    val t = vm.localTime
+    val bezier = listOf(l.x, l.y, l.scale, l.rotation, l.alpha)
+        .firstNotNullOfOrNull { p -> p.keys.lastOrNull { it.t <= t + KEY_SNAP_MS } }?.bezier ?: Bezier()
+    val current by rememberUpdatedState(bezier)
+    Text("Arrastrá los puntos", fontSize = 11.sp, color = Muted)
+    Canvas(Modifier.size(150.dp).testTag("curva").clip(RoundedCornerShape(10.dp)).background(Surface2)
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                val pad = size.width * 0.15f
+                val side = size.width - pad * 2
+                fun toValue(p: Offset) = Offset(((p.x - pad) / side).coerceIn(0f, 1f), (1 - (p.y - pad) / side).coerceIn(-0.2f, 1.2f))
+                val start = toValue(down.position)
+                val first = (start - Offset(current.x1, current.y1)).getDistance() <=
+                    (start - Offset(current.x2, current.y2)).getDistance()
+                vm.snapshot()
+                var b = current
+                fun move(p: Offset) {
+                    val v = toValue(p)
+                    b = if (first) b.copy(x1 = v.x, y1 = v.y) else b.copy(x2 = v.x, y2 = v.y)
+                    vm.dragCurve(b)
+                }
+                move(down.position)
+                drag(down.id) { move(it.position); it.consume() }
+            }
+        }) {
+        val pad = size.width * 0.15f
+        val side = size.width - pad * 2
+        fun at(x: Float, y: Float) = Offset(pad + x * side, pad + (1 - y) * side)
+        val a = at(bezier.x1, bezier.y1)
+        val b = at(bezier.x2, bezier.y2)
+        val path = Path().apply {
+            moveTo(pad, pad + side)
+            cubicTo(a.x, a.y, b.x, b.y, pad + side, pad)
+        }
+        drawLine(Muted, at(0f, 0f), a, 2f)
+        drawLine(Muted, at(1f, 1f), b, 2f)
+        drawPath(path, Color.White, style = Stroke(3.dp.toPx()))
+        drawCircle(Accent, 8.dp.toPx(), a)
+        drawCircle(Color(0xFFD946EF), 8.dp.toPx(), b)
+    }
+}
+
+@Composable
+private fun More(vm: EditorViewModel, onWrite: () -> Unit, onClose: () -> Unit) {
+    val layer = vm.selectedLayer
+    val clip = vm.selectedClip
+    val actions = mutableListOf<Action>()
+    if (vm.multi != null) {
+        actions += Action("Todas", Icons.Rounded.SelectAll, vm::selectAll)
+        actions += Action("Mismo inicio", Icons.Rounded.AlignHorizontalLeft, vm::sameStart)
+        actions += Action("Igual largo", Icons.Rounded.Straighten, vm::sameDuration)
+        actions += Action("Escalonar", Icons.Rounded.Stairs, vm::stagger)
+    } else {
+        actions += Action("Dividir", Icons.Rounded.ContentCut) { vm.split(); onClose() }
+        actions += Action("Inicio acá", Icons.Rounded.Start) { vm.trim(true) }
+        actions += Action("Fin acá", Icons.Rounded.KeyboardTab) { vm.trim(false) }
+        if (layer != null) actions += Action("Mover acá", Icons.Rounded.MoveDown, vm::moveLayerHere)
+        if (layer != null && layer.kind != Kind.AUDIO) {
+            actions += Action("Al frente", Icons.Rounded.FlipToFront) { vm.raise(1) }
+            actions += Action("Atrás", Icons.Rounded.FlipToBack) { vm.raise(-1) }
+        }
+        if (layer?.kind == Kind.GROUP) actions += Action("Separar", Icons.Rounded.LayersClear) { onClose(); vm.ungroup() }
+        if (clip != null) {
+            actions += Action("Antes", Icons.AutoMirrored.Rounded.ArrowBack) { vm.move(-1) }
+            actions += Action("Después", Icons.AutoMirrored.Rounded.ArrowForward) { vm.move(1) }
+            if (!clip.isImage) actions += Action("Sacar audio", Icons.Rounded.GraphicEq) { onClose(); vm.extractAudio() }
+        }
+    }
+    actions += Action("Duplicar", Icons.Rounded.ContentCopy, vm::duplicate)
+    actions += Action("Borrar", Icons.Rounded.Delete) { onClose(); vm.delete() }
+    Actions(actions)
+}
+
+@Composable
+private fun NewSubtitles(vm: EditorViewModel, onClose: () -> Unit) {
+    var lang by remember { mutableStateOf(Lang.ES) }
+    var fromVideo by remember { mutableStateOf(true) }
+    var writing by remember { mutableStateOf(false) }
+    Chips(Lang.entries, lang, { it.label }) { lang = it }
+    Chips(listOf(true, false), fromVideo, { if (it) "Voz de los videos" else "Voz de las pistas de audio" }) { fromVideo = it }
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Pill("Crear automáticos") { onClose(); vm.autoSubtitles(lang, fromVideo) }
+        Spacer(Modifier.width(8.dp))
+        TextButton(onClick = { writing = true }) { Text("Escribir yo") }
+    }
+    Text("La primera vez descarga el idioma (${lang.mb} MB). Después funciona sin internet.", fontSize = 11.sp, color = Muted)
+    if (writing) TextDialog("Escribí lo que se dice", "", { writing = false }) {
+        writing = false
+        onClose()
+        vm.manualSubtitles(it)
+    }
+}
+
+@Composable
+private fun SubtitleStyle(vm: EditorViewModel, l: Layer) {
+    Chips(Template.entries, l.template, { it.label }) { t ->
+        vm.apply { it.copy(template = t) }
+        vm.playLayer()
+    }
+    Label("Color del texto")
+    Swatches(l.color) { c -> vm.apply { it.copy(color = c) } }
+    Label("Color destacado")
+    Swatches(l.highlight) { c -> vm.apply { it.copy(highlight = c) } }
+    Label("Palabras por renglón")
+    Chips((1..6).toList(), l.perLine, { "$it" }) { n -> vm.apply { it.copy(perLine = n) } }
+    Label("Letra")
+    Chips(Font.entries, l.font, { it.label }) { f -> vm.apply { it.copy(font = f) } }
+}
+
+/** Corregir palabras mal reconocidas. Tocar una la edita; vacía, se borra. */
+@Composable
+private fun WordEditor(vm: EditorViewModel, l: Layer) {
+    var editing by remember { mutableStateOf<Int?>(null) }
+    Label("Tocá una palabra para corregirla")
+    l.words.withIndex().chunked(3).forEach { row ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+            row.forEach { (i, word) ->
+                Text(word.text, fontSize = 13.sp, maxLines = 1,
+                    modifier = Modifier.weight(1f).padding(end = 4.dp).clip(RoundedCornerShape(8.dp))
+                        .background(Surface2).clickable { editing = i; vm.seek(l.startMs + word.startMs - l.trimMs) }
+                        .padding(8.dp))
+            }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+    val index = editing ?: return
+    val word = l.words.getOrNull(index) ?: return
+    var value by remember(index) { mutableStateOf(word.text) }
+    AlertDialog(
+        onDismissRequest = { editing = null },
+        title = { Text("Palabra") },
+        text = { OutlinedTextField(value, { value = it }, singleLine = true) },
+        confirmButton = {
+            TextButton(onClick = {
+                val words = l.words.toMutableList()
+                if (value.isBlank()) words.removeAt(index) else words[index] = word.copy(text = value.trim())
+                vm.setWords(words)
+                editing = null
+            }) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancelar") } },
+    )
 }

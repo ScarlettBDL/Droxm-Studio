@@ -35,17 +35,50 @@ class Renderer(private val context: Context) {
     }
 
     /** Capa visible más arriba bajo el punto, para elegirla tocando la vista previa. */
+    @Synchronized
     fun hit(px: Float, py: Float, w: Float, h: Float, t: Long, layers: List<Layer>): Layer? =
         layers.lastOrNull { l ->
             if (!l.visibleAt(t)) return@lastOrNull false
             val local = t - l.startMs
-            val s = l.scale.at(local)
-            val halfW = w * s * if (l.kind == Kind.TEXT) 0.06f * l.text.lines().maxOf { it.length }.coerceAtLeast(2)
-                else if (l.kind == Kind.IMAGE) 0.25f else 0.18f
-            val halfH = w * s * if (l.kind == Kind.TEXT) 0.07f * l.text.lines().size
-                else if (l.kind == Kind.IMAGE) 0.25f else 0.18f
-            abs(px - l.x.at(local) * w) <= halfW && abs(py - l.y.at(local) * h) <= halfH
+            val box = bounds(l, local, w, h)
+            if (box.isEmpty) return@lastOrNull false
+            // Se lleva el toque a las coordenadas de la capa (sin giro ni posición).
+            val angle = Math.toRadians(-l.rotation.at(local).toDouble())
+            val dx = px - l.x.at(local) * w
+            val dy = py - l.y.at(local) * h
+            box.inset(-w * 0.02f, -w * 0.02f)
+            box.contains((dx * cos(angle) - dy * sin(angle)).toFloat(), (dx * sin(angle) + dy * cos(angle)).toFloat())
         }
+
+    /** Caja de la capa en píxeles, relativa a su centro y sin giro. */
+    private fun bounds(l: Layer, local: Long, w: Float, h: Float): RectF {
+        val s = l.scale.at(local)
+        fun box(hw: Float, hh: Float) = RectF(-hw, -hh, hw, hh)
+        return when (l.kind) {
+            Kind.TEXT -> {
+                paint.reset()
+                paint.textSize = w * 0.09f * s
+                paint.typeface = Typeface.create(l.font.family, Typeface.BOLD)
+                val lines = l.text.split('\n')
+                box(lines.maxOf { paint.measureText(it) } / 2, lines.size * paint.fontSpacing / 2)
+            }
+            Kind.IMAGE -> box(w * 0.25f * s, w * 0.25f * s)
+            Kind.SUBS -> box(w * 0.45f * s, w * 0.08f * s)
+            Kind.PATH -> if (l.points.isEmpty()) RectF() else RectF(
+                l.points.minOf { it.x } * w * s, l.points.minOf { it.y } * w * s,
+                l.points.maxOf { it.x } * w * s, l.points.maxOf { it.y } * w * s)
+            Kind.GROUP -> RectF().also { all ->
+                for (c in l.children) {
+                    val at = (local - c.startMs).coerceIn(0, c.durMs)
+                    val b = bounds(c, at, w, h)
+                    b.offset((c.x.at(at) - 0.5f) * w, (c.y.at(at) - 0.5f) * h)
+                    all.union(RectF(b.left * s, b.top * s, b.right * s, b.bottom * s))
+                }
+            }
+            Kind.AUDIO -> RectF()
+            else -> box(w * 0.18f * s, w * 0.18f * s)
+        }
+    }
 
     /** Fundido o destello centrado en el corte donde empieza cada clip. */
     private fun drawTransition(canvas: Canvas, w: Float, h: Float, t: Long, project: Project) {
@@ -61,16 +94,16 @@ class Renderer(private val context: Context) {
         }
     }
 
-    private fun drawLayer(canvas: Canvas, w: Float, h: Float, local: Long, l: Layer) {
+    private fun drawLayer(canvas: Canvas, w: Float, h: Float, local: Long, l: Layer, opacity: Float = 1f) {
         var x = l.x.at(local)
         var y = l.y.at(local)
         var s = l.scale.at(local)
         var turn = l.rotation.at(local)
-        var alpha = l.alpha.at(local)
+        var alpha = l.alpha.at(local) * opacity
         var typed = 1f
 
         val span = minOf(ANIM_MS, l.durMs / 2).coerceAtLeast(1)
-        fun animate(anim: Anim, progress: Float) {
+        fun animate(anim: Anim, progress: Float, entry: Boolean) {
             if (progress >= 1f) return
             val p = Ease.OUT.apply(progress.coerceIn(0f, 1f))
             when (anim) {
@@ -78,13 +111,14 @@ class Renderer(private val context: Context) {
                 Anim.FADE -> alpha *= p
                 Anim.ZOOM -> { s *= p.coerceAtLeast(0.01f); alpha *= p }
                 Anim.UP -> { y += (1 - p) * 0.2f; alpha *= p }
+                Anim.FALL -> { y += (1 - p) * (if (entry) -0.2f else 0.2f); alpha *= p }
                 Anim.SIDE -> { x -= (1 - p) * 0.4f; alpha *= p }
                 Anim.SPIN -> { turn -= (1 - p) * 180; s *= p.coerceAtLeast(0.01f) }
                 Anim.TYPE -> if (l.kind == Kind.TEXT) typed = progress.coerceIn(0f, 1f) else alpha *= p
             }
         }
-        animate(l.animIn, local / span.toFloat())
-        animate(l.animOut, (l.durMs - local) / span.toFloat())
+        animate(l.animIn, local / span.toFloat(), true)
+        animate(l.animOut, (l.durMs - local) / span.toFloat(), false)
 
         paint.reset()
         paint.flags = Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG
@@ -98,6 +132,16 @@ class Renderer(private val context: Context) {
             Kind.TEXT -> drawText(canvas, w * 0.09f * s, l, typed)
             Kind.IMAGE -> drawImage(canvas, w * 0.25f * s, l)
             Kind.AUDIO -> Unit
+            Kind.PATH -> drawPath(canvas, w, s, l)
+            Kind.SUBS -> drawWords(canvas, w, w * 0.08f * s, local + l.trimMs, l, alpha.coerceIn(0f, 1f))
+            Kind.GROUP -> {
+                canvas.scale(s, s)
+                canvas.translate(-w / 2, -h / 2)
+                for (c in l.children) {
+                    val at = local - c.startMs
+                    if (c.kind != Kind.AUDIO && at >= 0 && at < c.durMs) drawLayer(canvas, w, h, at, c, alpha.coerceIn(0f, 1f))
+                }
+            }
             else -> {
                 val r = w * 0.18f * s
                 shape(l.kind, r)
@@ -199,6 +243,148 @@ class Renderer(private val context: Context) {
         }
     }
 
+    private fun drawPath(canvas: Canvas, w: Float, s: Float, l: Layer) {
+        if (l.points.size < 2) return
+        buildPath(path, l.points, l.closed, w * s)
+        style(l, w * 0.04f)
+        val alpha = paint.alpha
+        if (l.filled) {
+            canvas.drawPath(path, paint)
+            paint.clearShadowLayer()
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = l.stroke * w * s
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+        if (!l.filled) canvas.drawPath(path, paint)
+        if (l.fx == Fx.OUTLINE) {
+            outline(l.stroke * w * s * 1.8f) { canvas.drawPath(path, paint) }
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = l.stroke * w * s
+            paint.color = l.color
+            paint.alpha = alpha
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    /** Agrupa las palabras en renglones: por cantidad o cuando hay una pausa larga. */
+    private fun chunks(l: Layer): List<List<Word>> {
+        chunkCache?.let { if (it.first === l.words && it.second == l.perLine) return it.third }
+        val out = mutableListOf<MutableList<Word>>()
+        for (word in l.words) {
+            val last = out.lastOrNull()
+            if (last == null || last.size >= l.perLine.coerceAtLeast(1) || word.startMs - last.last().endMs > 700) {
+                out.add(mutableListOf(word))
+            } else last.add(word)
+        }
+        chunkCache = Triple(l.words, l.perLine, out)
+        return out
+    }
+
+    private var chunkCache: Triple<List<Word>, Int, List<List<Word>>>? = null
+
+    private fun drawWords(canvas: Canvas, w: Float, base: Float, t: Long, l: Layer, opacity: Float) {
+        val single = l.template == Template.SINGLE
+        val all = chunks(if (single) l.copy(perLine = 1) else l)
+        val index = all.indexOfLast { it.first().startMs <= t }
+        if (index < 0) return
+        val words = all[index]
+        val next = all.getOrNull(index + 1)?.first()?.startMs ?: Long.MAX_VALUE
+        val end = minOf(words.last().endMs + 500, next)
+        if (t >= end) return
+
+        var size = if (single) base * 1.6f else base
+        paint.typeface = Typeface.create(l.font.family, Typeface.BOLD)
+        paint.textAlign = Paint.Align.LEFT
+        paint.textSize = size
+        var widths = words.map { paint.measureText(it.text) }
+        val total = widths.sum() + paint.measureText(" ") * (words.size - 1)
+        if (total > w * 0.92f) {
+            size *= w * 0.92f / total
+            paint.textSize = size
+            widths = words.map { paint.measureText(it.text) }
+        }
+        val space = paint.measureText(" ")
+        var x = -(widths.sum() + space * (words.size - 1)) / 2
+        val baseline = -(paint.ascent() + paint.descent()) / 2
+        // El renglón entero se desvanece justo antes de cambiar.
+        val leaving = ((end - t) / 200f).coerceIn(0f, 1f)
+
+        words.forEachIndexed { i, word ->
+            val until = words.getOrNull(i + 1)?.startMs ?: word.endMs
+            val current = t >= word.startMs && t < until
+            val said = t >= word.startMs
+            var color = l.color
+            var alpha = opacity
+            var dy = 0f
+            var zoom = 1f
+            val enter = Ease.OUT.apply(((t - word.startMs) / 220f).coerceIn(0f, 1f))
+            when (l.template) {
+                Template.HIGHLIGHT -> if (current) { color = l.highlight; zoom = 1.08f }
+                Template.BOX -> Unit
+                Template.JUMP -> {
+                    val fall = ((t - until) / 350f).coerceIn(0f, 1f)
+                    alpha *= if (said) enter * (1 - fall) else 0f
+                    dy = (1 - enter) * size + fall * fall * size * 1.5f
+                    if (current) color = l.highlight
+                }
+                Template.RISE -> {
+                    alpha *= if (said) enter * leaving else 0f
+                    dy = (1 - enter) * size + (1 - leaving) * size
+                    if (current) color = l.highlight
+                }
+                Template.KARAOKE -> if (said && !current) color = l.highlight
+                Template.SINGLE -> {
+                    zoom = 0.6f + 0.4f * enter
+                    alpha *= enter * leaving
+                    color = if (index % 2 == 0) l.color else l.highlight
+                }
+                Template.APPEAR -> alpha *= if (said) enter else 0f
+                Template.NEON -> if (current) color = l.highlight
+            }
+            val width = widths[i]
+            if (alpha > 0.01f) {
+                canvas.save()
+                canvas.translate(x + width / 2, dy)
+                canvas.scale(zoom, zoom)
+                val a = (alpha * 255).toInt()
+                paint.style = Paint.Style.FILL
+                if (l.template == Template.BOX && current) {
+                    paint.color = l.highlight
+                    paint.alpha = a
+                    canvas.drawRoundRect(-width / 2 - size * 0.18f, -size * 0.62f, width / 2 + size * 0.18f, size * 0.62f,
+                        size * 0.2f, size * 0.2f, paint)
+                }
+                // Contorno oscuro para que se lea sobre cualquier fondo.
+                paint.style = Paint.Style.STROKE
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.strokeWidth = size * 0.14f
+                paint.color = Color.BLACK
+                paint.alpha = a
+                canvas.drawText(word.text, -width / 2, baseline, paint)
+                paint.style = Paint.Style.FILL
+                // En la caja la letra va en el color base, o negra si se confundiría con ella.
+                paint.color = if (l.template == Template.KARAOKE && current) l.color
+                    else if (l.template == Template.BOX && current && contrastOf(l.highlight) == contrastOf(color)) contrastOf(l.highlight)
+                    else color
+                paint.alpha = a
+                if (l.template == Template.NEON && current) paint.setShadowLayer(size * 0.45f, 0f, 0f, l.highlight)
+                canvas.drawText(word.text, -width / 2, baseline, paint)
+                paint.clearShadowLayer()
+                if (l.template == Template.KARAOKE && current) {
+                    // Relleno de izquierda a derecha mientras se dice.
+                    val p = ((t - word.startMs).toFloat() / (word.endMs - word.startMs).coerceAtLeast(1)).coerceIn(0f, 1f)
+                    canvas.clipRect(-width / 2, -size, -width / 2 + width * p, size)
+                    paint.color = l.highlight
+                    paint.alpha = a
+                    canvas.drawText(word.text, -width / 2, baseline, paint)
+                }
+                canvas.restore()
+            }
+            x += width + space
+        }
+    }
+
     private fun shape(kind: Kind, r: Float) {
         path.reset()
         when (kind) {
@@ -218,4 +404,25 @@ class Renderer(private val context: Context) {
         }
         path.close()
     }
+}
+
+/** Une los puntos: curva suave por los marcados como tales y recta en los demás. */
+fun buildPath(path: Path, points: List<Pt>, closed: Boolean, unit: Float) {
+    path.reset()
+    if (points.isEmpty()) return
+    val n = points.size
+    fun at(i: Int) = if (closed) points[(i + n) % n] else points[i.coerceIn(0, n - 1)]
+    path.moveTo(points[0].x * unit, points[0].y * unit)
+    for (i in 0 until if (closed) n else n - 1) {
+        val a = at(i)
+        val b = at(i + 1)
+        val before = at(i - 1)
+        val after = at(i + 2)
+        val c1x = if (a.smooth) a.x + (b.x - before.x) / 6 else a.x
+        val c1y = if (a.smooth) a.y + (b.y - before.y) / 6 else a.y
+        val c2x = if (b.smooth) b.x - (after.x - a.x) / 6 else b.x
+        val c2y = if (b.smooth) b.y - (after.y - a.y) / 6 else b.y
+        path.cubicTo(c1x * unit, c1y * unit, c2x * unit, c2y * unit, b.x * unit, b.y * unit)
+    }
+    if (closed) path.close()
 }

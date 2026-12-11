@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Solo para descargar una vez el idioma de los subtítulos. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="Droxm Studio"
         android:icon="@drawable/icon"

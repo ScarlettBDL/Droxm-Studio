@@ -160,12 +160,15 @@ class UiTest {
             rule.mainClock.autoAdvance = true
             assertTrue("No reprodujo: $before -> ${time()}", time() > before + 500)
 
-            // Elegir la capa y ponerle una animación la tiene que mostrar.
+            // Elegir la capa y ajustarla: los deslizadores tienen que responder al arrastre.
             rule.onNodeWithText("Hola").performClick()
-            // Los deslizadores de la capa tienen que responder al arrastre.
+            rule.onNodeWithText("Ajustar").performClick()
             rule.onNodeWithTag("Tamaño").performTouchInput { swipeRight(centerX, right * 0.9f, 500) }
             rule.waitForIdle()
-            rule.onNodeWithText("Animación").performClick()
+            rule.onNodeWithContentDescription("Listo").performClick()
+
+            // Ponerle una animación la tiene que mostrar.
+            rule.onNodeWithText("Animar").performClick()
             rule.waitForIdle()
             shot("8-animaciones")
             rule.mainClock.autoAdvance = false
@@ -173,14 +176,21 @@ class UiTest {
             run(2000)
             rule.mainClock.autoAdvance = true
             assertTrue("La vista de la animación no corrió: ${time()}", time() in 700..1100)
+            rule.onNodeWithContentDescription("Listo").performClick()
 
             // Keyframes: uno al inicio, otro más adelante con otro tamaño.
             rule.onNodeWithText("Keyframes").performClick()
-            rule.onNodeWithTag("progreso").performTouchInput { click(centerLeft.copy(x = left + 2)) }
-            rule.onNodeWithText("Agregar").performClick()
-            rule.onNodeWithTag("progreso").performTouchInput { click(percentOffset(0.4f, 0.5f)) }
-            rule.onNodeWithText("Agregar").performClick()
+            for (x in listOf(0.01f, 0.2f, 0.4f)) {
+                rule.onNodeWithTag("progreso").performTouchInput { click(percentOffset(x, 0.5f)) }
+                rule.onNodeWithText("◆ Agregar").performClick()
+            }
+            // Se pueden quitar, y la curva se puede dibujar a mano.
+            rule.onNodeWithText("◆ Quitar este").performClick()
+            rule.onNodeWithText("Propia").performScrollTo().performClick()
+            rule.onNodeWithTag("curva").performScrollTo()
+            rule.onNodeWithTag("curva").performTouchInput { swipe(percentOffset(0.4f, 0.8f), percentOffset(0.8f, 0.8f), 400) }
             shot("9-keyframes")
+            rule.onNodeWithContentDescription("Listo").performClick()
 
             // Acortar la capa arrastrando su borde.
             rule.onNodeWithTag("fin", useUnmergedTree = true).performTouchInput { swipeLeft(centerX, centerX - 120, 500) }
@@ -194,6 +204,81 @@ class UiTest {
         assertTrue("El deslizador no cambió el tamaño: ${layer.scale}", layer.scale.at(0) > 2.2f)
         assertEquals(Anim.ZOOM, layer.animIn)
         assertEquals(2, layer.keyTimes.size)
+        assertEquals(Ease.CUSTOM, layer.x.keys.first().ease)
+        assertTrue("La curva no cambió: ${layer.x.keys.first().bezier}", layer.x.keys.first().bezier != Bezier())
         assertTrue("El borde no acortó la capa: ${layer.durMs}", layer.durMs < 5000)
+    }
+
+    @Test
+    fun dibujoVariasYSubtitulos() {
+        val photo = image()
+        val store = Store(context)
+        store.save(Entry(Info(6, "Capas"), Project(
+            listOf(Clip(1, photo, true, 600_000, 0, 5000, 720, 1280)),
+            listOf(Layer(2, Kind.TEXT, 0, 3000, text = "Uno", y = Prop(0.3f)),
+                Layer(3, Kind.TEXT, 0, 3000, text = "Dos", y = Prop(0.5f))),
+        )))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.onNodeWithText("Capas").performClick()
+
+            // Misma animación a dos textos a la vez.
+            rule.onNodeWithContentDescription("Seleccionar varias").performClick()
+            rule.onNodeWithText("Uno").performClick()
+            rule.onNodeWithText("Dos").performClick()
+            rule.onNodeWithText("Animar").performClick()
+            rule.waitForIdle()
+            rule.mainClock.autoAdvance = false
+            rule.onAllNodesWithText("Fundido").onFirst().performClick()
+            run(1500)
+            rule.mainClock.autoAdvance = true
+            rule.onNodeWithContentDescription("Listo").performClick()
+            shot("11-varias")
+            rule.onNodeWithText("Unir").performClick()
+            rule.onNodeWithText("Unir 2 capas").performClick()
+            rule.onNodeWithText("Grupo (2)").assertExists()
+            shot("12-grupo")
+
+            // Dibujar con el lápiz.
+            rule.onNodeWithContentDescription("Seleccionar varias").performClick()
+            rule.onNodeWithContentDescription("Seleccionar varias").performClick()
+            rule.onNodeWithText("Grupo (2)").performClick()
+            rule.onNodeWithContentDescription("Volver al inicio").assertExists()
+        }
+        var saved = Store(context).list().first().project
+        val group = saved.layers.single()
+        assertEquals(Kind.GROUP, group.kind)
+        assertTrue(group.children.all { it.animIn == Anim.FADE })
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.onNodeWithText("Capas").performClick()
+            rule.onNodeWithText("Elementos").performClick()
+            rule.onNodeWithText("Lápiz").performClick()
+            rule.onNodeWithTag("preview").performTouchInput { swipe(percentOffset(0.2f, 0.7f), percentOffset(0.8f, 0.8f), 500) }
+            rule.waitForIdle()
+            shot("13-dibujo")
+            rule.onNodeWithText("Listo").performClick()
+            rule.onNodeWithText("Dibujo").assertExists()
+            rule.onNodeWithContentDescription("Listo").assertDoesNotExist()
+
+            // Subtítulos escritos a mano, con cambio de plantilla.
+            rule.onNodeWithText("Dibujo").performClick()
+            rule.onNodeWithText("Dibujo").assertExists()
+            rule.onNodeWithTag("timeline").performTouchInput { click(percentOffset(0.05f, 0.98f)) }
+            rule.onNodeWithText("Subtítulos").performClick()
+            rule.onNodeWithText("Escribir yo").performClick()
+            rule.onNode(hasSetTextAction()).performTextInput("hola esto es una prueba")
+            rule.onNodeWithText("Aceptar").performClick()
+            rule.onNodeWithText("Plantilla").performClick()
+            rule.mainClock.autoAdvance = false
+            rule.onNodeWithText("Sube y cae").performClick()
+            run(1200)
+            rule.mainClock.autoAdvance = true
+            shot("14-subtitulos")
+        }
+        saved = Store(context).list().first().project
+        assertTrue(saved.layers.any { it.kind == Kind.PATH && it.points.size > 3 })
+        val subs = saved.layers.single { it.kind == Kind.SUBS }
+        assertEquals(5, subs.words.size)
+        assertEquals(Template.JUMP, subs.template)
     }
 }

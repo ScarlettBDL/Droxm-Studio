@@ -80,4 +80,53 @@ class SmokeTest {
         val audio = Layer(4, Kind.AUDIO, 300, 600, uri = video, srcMs = duration, volume = 0.7f)
         export(Project(listOf(clip, photo.copy(id = 13)), layers(uri) + audio))
     }
+
+    @Test
+    fun dibujaYExportaPlantillasGruposYTrazos() {
+        val uri = image()
+        val words = listOf("una", "dos", "tres", "cuatro").mapIndexed { i, w -> Word(w, i * 300L, i * 300L + 250) }
+        val path = Layer(20, Kind.PATH, 0, 1500, points = listOf(Pt(-0.2f, 0f), Pt(0f, 0.2f), Pt(0.2f, 0f)), filled = true, closed = true)
+        val group = Layer(21, Kind.GROUP, 0, 1500, children = layers(uri), scale = Prop(0.8f))
+        val renderer = Renderer(context)
+        for (template in Template.entries) {
+            val subs = Layer(22, Kind.SUBS, 0, 1500, words = words, template = template)
+            val frame = Bitmap.createBitmap(360, 640, Bitmap.Config.ARGB_8888)
+            renderer.draw(android.graphics.Canvas(frame), 360f, 640f, 700, Project(layers = listOf(subs)))
+            var painted = 0
+            for (x in 0 until 360 step 2) for (y in 280 until 360 step 2) if (Color.alpha(frame.getPixel(x, y)) > 0) painted++
+            assertTrue("La plantilla $template no dibuja nada", painted > 20)
+        }
+        val subs = Layer(22, Kind.SUBS, 0, 1500, words = words, template = Template.NEON)
+        export(Project(listOf(Clip(10, uri, true, 600_000, 0, 1500, 640, 480)), listOf(path, group, subs)))
+        val project = Project(layers = listOf(path, group, subs))
+        assertEquals(project, Project.fromJson(project.toJson()))
+    }
+
+    /** Baja el idioma de verdad y reconoce una voz sintética metida en un video AAC. */
+    @Test
+    fun subtitulosAutomaticos() {
+        val wav = File(context.cacheDir, "voz.wav")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand("cat /data/local/tmp/voz.wav")
+        ).use { input -> wav.outputStream().use { input.copyTo(it) } }
+        assertTrue("Falta la voz de prueba", wav.length() > 10_000)
+
+        val photo = image()
+        val voice = Layer(30, Kind.AUDIO, 0, 7000, uri = Uri.fromFile(wav).toString(), srcMs = 7000)
+        export(Project(listOf(Clip(10, photo, true, 600_000, 0, 7000, 640, 480)), listOf(voice)))
+        val movie = File(context.cacheDir, "hablado.mp4")
+        val resolver = context.contentResolver
+        val collection = android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        resolver.query(collection, arrayOf("_id"), null, null, "_id DESC")!!.use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            val saved = android.content.ContentUris.withAppendedId(collection, cursor.getLong(0))
+            resolver.openInputStream(saved)!!.use { input -> movie.outputStream().use { input.copyTo(it) } }
+        }
+        val words = Transcriber.run(context, Lang.ES, listOf(Source(Uri.fromFile(movie).toString(), 0, 7000, 1000, 1f))) {}
+        android.util.Log.i("VOZ", words.joinToString(" ") { "${it.text}@${it.startMs}" })
+        val heard = words.map { it.text }
+        assertTrue("No reconoció la voz: $heard",
+            heard.count { it in setOf("hola", "mundo", "esta", "es", "una", "prueba", "video", "uno", "dos", "tres", "cuatro", "cinco") } >= 4)
+        assertTrue(words.first().startMs >= 1000)
+    }
 }

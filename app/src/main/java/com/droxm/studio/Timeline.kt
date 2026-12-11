@@ -28,6 +28,8 @@ private fun Kind.color() = when (this) {
     Kind.TEXT -> Color(0xFFF59E0B)
     Kind.IMAGE -> Color(0xFF10B981)
     Kind.AUDIO -> Color(0xFF3B82F6)
+    Kind.SUBS -> Color(0xFF8B5CF6)
+    Kind.GROUP -> Color(0xFF14B8A6)
     else -> Color(0xFFEC4899)
 }
 
@@ -39,6 +41,9 @@ private fun Layer.label() = when (kind) {
     Kind.TRIANGLE -> "Triángulo"
     Kind.STAR -> "Estrella"
     Kind.AUDIO -> "Audio"
+    Kind.PATH -> "Dibujo"
+    Kind.GROUP -> "Grupo (${children.size})"
+    Kind.SUBS -> "Subtítulos: " + words.take(6).joinToString(" ") { it.text }
 }
 
 /** Cursor fijo al centro; se arrastra para moverse y se pellizca para hacer zoom. */
@@ -115,7 +120,7 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                                 },
                             )
                         }
-                        Block(x(l.startMs), w(l.durMs), 30, l.kind.color(), l.id == vm.selected,
+                        Block(x(l.startMs), w(l.durMs), 30, l.kind.color(), l.id == vm.selected || vm.multi?.contains(l.id) == true,
                             { vm.select(l.id) }, drag,
                             handles = Handles(vm, dpPerSec, density)) {
                             Text(l.label(), color = Color.White, fontSize = 11.sp, maxLines = 1,
@@ -164,7 +169,7 @@ private fun Block(
     ) {
         content()
         // Bordes para acortar o alargar.
-        if (selected) {
+        if (selected && handles.vm.multi == null) {
             Handle(handles, true, Modifier.align(Alignment.CenterStart))
             Handle(handles, false, Modifier.align(Alignment.CenterEnd))
         }
