@@ -107,6 +107,8 @@ fun PanelContent(
             Action("Círculo", Icons.Rounded.RadioButtonUnchecked) { onClose(); vm.addShape(Kind.CIRCLE) },
             Action("Triángulo", Icons.Rounded.ChangeHistory) { onClose(); vm.addShape(Kind.TRIANGLE) },
             Action("Estrella", Icons.Rounded.StarOutline) { onClose(); vm.addShape(Kind.STAR) },
+            Action("Corazón", Icons.Rounded.FavoriteBorder) { onClose(); vm.addShape(Kind.HEART) },
+            Action("Flecha", Icons.AutoMirrored.Rounded.ArrowForward) { onClose(); vm.addShape(Kind.ARROW) },
           ))
           Chips(listOf("😀", "😂", "😍", "😎", "🔥", "✨", "❤️", "👍", "🎉", "💯", "👀", "💥"), null, { it }) { e ->
             onClose(); vm.addText(e)
@@ -355,6 +357,14 @@ private fun More(vm: EditorViewModel, onWrite: () -> Unit, onClose: () -> Unit) 
             actions += Action("Después", Icons.AutoMirrored.Rounded.ArrowForward) { vm.move(1) }
             if (!clip.isImage) actions += Action("Sacar audio", Icons.Rounded.GraphicEq) { onClose(); vm.extractAudio() }
         }
+    }
+    if (layer != null && vm.multi == null) {
+        actions += Action(if (layer.hidden) "Mostrar" else "Ocultar",
+            if (layer.hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, vm::toggleHidden)
+        actions += Action("Copiar estilo", Icons.Rounded.Brush, vm::copyStyle)
+    }
+    if (vm.copiedStyle != null && (layer != null || vm.multi != null)) {
+        actions += Action("Pegar estilo", Icons.Rounded.FormatPaint, vm::pasteStyle)
     }
     actions += Action("Duplicar", Icons.Rounded.ContentCopy, vm::duplicate)
     actions += Action("Borrar", Icons.Rounded.Delete) { onClose(); vm.delete() }

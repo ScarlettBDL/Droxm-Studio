@@ -112,6 +112,7 @@ private fun TopBar(vm: EditorViewModel) {
                     DropdownMenuItem({ Text("Formato ${r.label}") }, { menu = false; vm.setRatio(r) })
                 }
                 HorizontalDivider()
+                DropdownMenuItem({ Text(if (vm.guides) "Ocultar guías" else "Mostrar guías") }, { menu = false; vm.guides = !vm.guides })
                 DropdownMenuItem({ Text("Guardar cuadro como foto") }, { menu = false; vm.saveFrame() })
                 DropdownMenuItem({ Text("Exportar en 720p") }, { menu = false; vm.setQuality(false) })
                 DropdownMenuItem({ Text("Exportar en 1080p") }, { menu = false; vm.setQuality(true) })

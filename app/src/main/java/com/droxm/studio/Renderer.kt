@@ -88,6 +88,14 @@ class Renderer(private val context: Context) {
             cut += c.durMs
             if (c.transition == Transition.NONE || dist >= TRANSITION_MS) continue
             paint.reset()
+            if (c.transition == Transition.WIPE) {
+                // Una cortina negra avanza hasta el corte y sigue de largo.
+                val cover = 1 - dist / TRANSITION_MS.toFloat()
+                paint.color = Color.BLACK
+                if (t < cut - c.durMs) canvas.drawRect(0f, 0f, w * cover, h, paint)
+                else canvas.drawRect(w * (1 - cover), 0f, w, h, paint)
+                continue
+            }
             paint.color = if (c.transition == Transition.FADE) Color.BLACK else Color.WHITE
             paint.alpha = (255 * (1 - dist / TRANSITION_MS.toFloat())).toInt()
             canvas.drawRect(0f, 0f, w, h, paint)
@@ -114,6 +122,12 @@ class Renderer(private val context: Context) {
                 Anim.FALL -> { y += (1 - p) * (if (entry) -0.2f else 0.2f); alpha *= p }
                 Anim.SIDE -> { x -= (1 - p) * 0.4f; alpha *= p }
                 Anim.SPIN -> { turn -= (1 - p) * 180; s *= p.coerceAtLeast(0.01f) }
+                Anim.POP -> { s *= (progress + sin(progress * Math.PI.toFloat()) * 0.3f).coerceAtLeast(0.01f); alpha *= p }
+                Anim.BOUNCE -> {
+                    y += (1 - Ease.BOUNCE.apply(progress)) * (if (entry) -0.25f else 0.25f)
+                    alpha *= (progress * 4).coerceIn(0f, 1f)
+                }
+                Anim.SHAKE -> { x += sin(progress * 40f) * 0.03f * (1 - progress); alpha *= p }
                 Anim.TYPE -> if (l.kind == Kind.TEXT) typed = progress.coerceIn(0f, 1f) else alpha *= p
             }
         }
@@ -390,6 +404,17 @@ class Renderer(private val context: Context) {
         when (kind) {
             Kind.CIRCLE -> path.addCircle(0f, 0f, r, Path.Direction.CW)
             Kind.TRIANGLE -> polygon(3) { r }
+            Kind.HEART -> {
+                path.moveTo(0f, r * 0.9f)
+                path.cubicTo(-r * 1.4f, r * 0.1f, -r * 0.8f, -r * 0.95f, 0f, -r * 0.35f)
+                path.cubicTo(r * 0.8f, -r * 0.95f, r * 1.4f, r * 0.1f, 0f, r * 0.9f)
+                path.close()
+            }
+            Kind.ARROW -> {
+                path.moveTo(-r, -r * 0.3f); path.lineTo(r * 0.2f, -r * 0.3f); path.lineTo(r * 0.2f, -r * 0.7f)
+                path.lineTo(r, 0f); path.lineTo(r * 0.2f, r * 0.7f); path.lineTo(r * 0.2f, r * 0.3f)
+                path.lineTo(-r, r * 0.3f); path.close()
+            }
             Kind.STAR -> polygon(10) { if (it % 2 == 0) r else r * 0.45f }
             else -> path.addRoundRect(-r, -r, r, r, r * 0.12f, r * 0.12f, Path.Direction.CW)
         }

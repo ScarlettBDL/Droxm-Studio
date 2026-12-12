@@ -93,6 +93,25 @@ class SmokeTest {
     }
 
     @Test
+    fun exportaFormasAnimacionesFiltrosYBarrido() {
+        val uri = image()
+        val clips = Filter.entries.mapIndexed { i, f ->
+            Clip(i + 1L, uri, true, 600_000, 0, 600, 640, 480, filter = f,
+                transition = if (i % 2 == 1) Transition.WIPE else Transition.FADE)
+        }
+        val anims = Anim.entries.filter { it != Anim.TYPE }
+        val shapes = listOf(Kind.HEART, Kind.ARROW, Kind.STAR, Kind.RECT)
+        val extra = anims.mapIndexed { i, a ->
+            Layer(100L + i, shapes[i % shapes.size], 0, 1500, animIn = a, animOut = a, hidden = i == 0)
+        }
+        // Un corazón rosa tiene que verse en el cuadro: con el barrido en 0 el primer clip está limpio.
+        export(Project(clips = clips, layers = layers(uri) + extra))
+        val back = Project.fromJson(Project(clips = clips, layers = extra).toJson())
+        assertTrue(back.layers.first().hidden)
+        assertEquals(Kind.HEART, back.layers.first().kind)
+    }
+
+    @Test
     fun dibujaYExportaPlantillasGruposYTrazos() {
         val uri = image()
         val words = listOf("una", "dos", "tres", "cuatro").mapIndexed { i, w -> Word(w, i * 300L, i * 300L + 250) }

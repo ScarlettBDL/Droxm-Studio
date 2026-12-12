@@ -140,7 +140,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
             vm.playhead = t.coerceAtMost(proj.durationMs)
             if (t >= proj.durationMs) vm.playing = false
 
-            val tracks = proj.layers.filter { it.kind == Kind.AUDIO }
+            val tracks = proj.layers.filter { it.kind == Kind.AUDIO && !it.hidden }
             audio.keys.filter { id -> tracks.none { it.id == id } }.forEach { audio.remove(it)?.release() }
             tracks.forEach { a ->
                 val ap = audio.getOrPut(a.id) {
@@ -274,6 +274,16 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                 }
             }
             Canvas(Modifier.fillMaxSize()) {
+                if (vm.guides) {
+                    // Tercios y margen seguro para textos.
+                    val line = Color(0x66FFFFFF)
+                    for (k in 1..2) {
+                        drawLine(line, Offset(size.width * k / 3, 0f), Offset(size.width * k / 3, size.height), 1.dp.toPx())
+                        drawLine(line, Offset(0f, size.height * k / 3), Offset(size.width, size.height * k / 3), 1.dp.toPx())
+                    }
+                    drawRect(Color(0x66FACC15), Offset(size.width * 0.06f, size.height * 0.06f),
+                        androidx.compose.ui.geometry.Size(size.width * 0.88f, size.height * 0.88f), style = Stroke(1.dp.toPx()))
+                }
                 drawIntoCanvas {
                     vm.renderer.draw(it.nativeCanvas, size.width, size.height, vm.playhead, vm.project)
                 }

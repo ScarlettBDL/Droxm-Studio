@@ -107,8 +107,9 @@ data class Prop(val base: Float, val keys: List<Key> = emptyList()) {
     fun shift(by: Long) = copy(keys = keys.map { it.copy(t = it.t - by) })
 }
 
-enum class Filter(val label: String) { NONE("Normal"), BW("B/N"), SEPIA("Sepia"), WARM("Cálido"), COLD("Frío"), VIVID("Vívido"), INVERT("Negativo") }
-enum class Transition(val label: String) { NONE("Corte"), FADE("Fundido"), FLASH("Destello") }
+enum class Filter(val label: String) { NONE("Normal"), BW("B/N"), SEPIA("Sepia"), WARM("Cálido"), COLD("Frío"), VIVID("Vívido"), INVERT("Negativo"),
+    CINE("Cine"), FADE("Desvaído"), DRAMA("Dramático"), NIGHT("Noche") }
+enum class Transition(val label: String) { NONE("Corte"), FADE("Fundido"), FLASH("Destello"), WIPE("Barrido") }
 enum class Motion(val label: String) {
     NONE("Quieto"), ZOOM_IN("Acercar"), ZOOM_OUT("Alejar"), PAN_LEFT("A la izq."), PAN_RIGHT("A la der.");
 
@@ -121,7 +122,7 @@ enum class Motion(val label: String) {
         PAN_RIGHT -> 1.3f to (-0.28f + 0.56f * p)
     }
 }
-enum class Anim(val label: String) { NONE("Nada"), FADE("Fundido"), ZOOM("Zoom"), UP("Subir"), FALL("Caer"), SIDE("Deslizar"), SPIN("Girar"), TYPE("Máquina") }
+enum class Anim(val label: String) { NONE("Nada"), POP("Pop"), BOUNCE("Rebote"), SHAKE("Temblar"), FADE("Fundido"), ZOOM("Zoom"), UP("Subir"), FALL("Caer"), SIDE("Deslizar"), SPIN("Girar"), TYPE("Máquina") }
 enum class Font(val label: String, val family: String) { SANS("Normal", "sans-serif"), SERIF("Serif", "serif"), MONO("Mono", "monospace"), HAND("Manuscrita", "cursive"), COND("Angosta", "sans-serif-condensed") }
 enum class Fx(val label: String) { NONE("Ninguno"), SHADOW("Sombra"), GLOW("Brillo"), OUTLINE("Borde"), BOX("Fondo") }
 /** Plantillas de subtítulos. */
@@ -166,6 +167,12 @@ data class Clip(
             Filter.WARM -> m.setScale(1.12f, 1.02f, 0.86f, 1f)
             Filter.COLD -> m.setScale(0.88f, 1f, 1.14f, 1f)
             Filter.VIVID -> m.setSaturation(1.5f)
+            Filter.CINE -> m.setScale(1.1f, 1.0f, 0.88f, 1f)
+            Filter.FADE -> m.set(floatArrayOf(
+                0.8f, 0f, 0f, 0f, 38f, 0f, 0.8f, 0f, 0f, 38f, 0f, 0f, 0.8f, 0f, 42f, 0f, 0f, 0f, 1f, 0f))
+            Filter.DRAMA -> m.set(floatArrayOf(
+                1.35f, -0.1f, -0.1f, 0f, -45f, -0.1f, 1.35f, -0.1f, 0f, -45f, -0.1f, -0.1f, 1.35f, 0f, -45f, 0f, 0f, 0f, 1f, 0f))
+            Filter.NIGHT -> m.setScale(0.65f, 0.8f, 1.2f, 1f)
             Filter.INVERT -> m.set(floatArrayOf(
                 -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))
         }
@@ -177,7 +184,7 @@ data class Clip(
     }
 }
 
-enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS }
+enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS, HEART, ARROW }
 
 data class Layer(
     val id: Long, val kind: Kind,
@@ -196,6 +203,8 @@ data class Layer(
     val children: List<Layer> = emptyList(),
     /** Fundido del volumen al empezar y al terminar (audio). */
     val fadeInMs: Long = 0, val fadeOutMs: Long = 0,
+    /** Oculta la capa en la vista previa y la exportación (en audio, la silencia). */
+    val hidden: Boolean = false,
 ) {
     /** Multiplicador de volumen [local] ms después del inicio de la capa. */
     fun fadeGain(local: Long): Float {
@@ -206,7 +215,7 @@ data class Layer(
     }
 
     val endMs get() = startMs + durMs
-    fun visibleAt(t: Long) = kind != Kind.AUDIO && t >= startMs && t < endMs
+    fun visibleAt(t: Long) = !hidden && kind != Kind.AUDIO && t >= startMs && t < endMs
 
     private val props get() = listOf(x, y, scale, rotation, alpha)
     val keyTimes get() = props.flatMap { p -> p.keys.map { it.t } }.distinct().sorted()
@@ -283,7 +292,7 @@ data class Project(
             .put("points", JSONArray(points.map { JSONArray().put(it.x.toDouble()).put(it.y.toDouble()).put(it.smooth) }))
             .put("words", JSONArray(words.map { JSONArray().put(it.text).put(it.startMs).put(it.endMs) }))
             .put("children", JSONArray(children.map { it.json() }))
-            .put("fadeIn", fadeInMs).put("fadeOut", fadeOutMs)
+            .put("hidden", hidden).put("fadeIn", fadeInMs).put("fadeOut", fadeOutMs)
 
         private fun JSONObject.arrays(key: String) =
             optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONArray(it) } }.orEmpty()
@@ -301,7 +310,7 @@ data class Project(
             o.arrays("words").map { Word(it.getString(0), it.getLong(1), it.getLong(2)) },
             o.enum("template", Template.HIGHLIGHT), o.optInt("highlight", 0xFFFACC15.toInt()), o.optInt("perLine", 3),
             o.optJSONArray("children")?.objects().orEmpty().map { layer(it) },
-            fadeInMs = o.optLong("fadeIn"), fadeOutMs = o.optLong("fadeOut"),
+            hidden = o.optBoolean("hidden"), fadeInMs = o.optLong("fadeIn"), fadeOutMs = o.optLong("fadeOut"),
         )
 
         private inline fun <reified T : Enum<T>> JSONObject.enum(key: String, default: T): T =

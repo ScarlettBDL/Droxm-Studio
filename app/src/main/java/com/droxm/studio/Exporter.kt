@@ -156,7 +156,7 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
         }
         val sequences = mutableListOf(EditedMediaItemSequence.Builder().addItems(video).build())
         // Cada audio va en su propia pista para que puedan superponerse.
-        p.layers.filter { it.kind == Kind.AUDIO && it.startMs < p.durationMs }.forEach { a ->
+        p.layers.filter { it.kind == Kind.AUDIO && !it.hidden && it.startMs < p.durationMs }.forEach { a ->
             val item = MediaItem.Builder().setUri(Uri.parse(a.uri))
                 .setClippingConfiguration(clipping(a.trimMs, minOf(a.durMs, p.durationMs - a.startMs)))
                 .build()

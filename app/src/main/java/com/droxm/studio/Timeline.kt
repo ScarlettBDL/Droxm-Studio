@@ -42,6 +42,8 @@ private fun Layer.label() = when (kind) {
     Kind.CIRCLE -> "Círculo"
     Kind.TRIANGLE -> "Triángulo"
     Kind.STAR -> "Estrella"
+    Kind.HEART -> "Corazón"
+    Kind.ARROW -> "Flecha"
     Kind.AUDIO -> "Audio"
     Kind.PATH -> "Dibujo"
     Kind.GROUP -> "Grupo (${children.size})"
@@ -134,7 +136,7 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                                 },
                             )
                         }
-                        Block(x(l.startMs), w(l.durMs), 30, l.kind.color(), l.id == vm.selected || vm.multi?.contains(l.id) == true,
+                        Block(x(l.startMs), w(l.durMs), 30, if (l.hidden) l.kind.color().copy(alpha = 0.35f) else l.kind.color(), l.id == vm.selected || vm.multi?.contains(l.id) == true,
                             { vm.select(l.id) }, drag,
                             handles = Handles(vm, dpPerSec, density)) {
                             Text(l.label(), color = Color.White, fontSize = 11.sp, maxLines = 1,

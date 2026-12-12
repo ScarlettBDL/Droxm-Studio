@@ -38,6 +38,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     /** Capas marcadas en modo de selección múltiple; null cuando está apagado. */
     var multi by mutableStateOf<Set<Long>?>(null)
+    var guides by mutableStateOf(false)
+    var copiedStyle by mutableStateOf<Layer?>(null)
         private set
     /** Dibujo en curso. */
     var draft by mutableStateOf<Draft?>(null)
@@ -791,6 +793,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             message = if (ok) "Cuadro guardado en Imágenes/DroxmStudio" else "No se pudo guardar el cuadro"
         }
     }
+
+    fun copyStyle() { copiedStyle = selectedLayer; message = "Estilo copiado" }
+
+    fun pasteStyle() {
+        val src = copiedStyle ?: return
+        apply { it.copy(color = src.color, font = src.font, fx = src.fx, mask = src.mask,
+            animIn = src.animIn, animOut = src.animOut, stroke = src.stroke) }
+    }
+
+    fun toggleHidden() = apply { it.copy(hidden = !it.hidden) }
 
     fun split() {
         val layer = selectedLayer
