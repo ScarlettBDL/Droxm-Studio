@@ -83,7 +83,9 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
         // Compose no admite medidas enormes: se acota el ancho máximo de un bloque.
         val maxBlock = (200_000f / density).dp
         fun w(ms: Long) = (ms / 1000f * dpPerSec).dp.coerceAtMost(maxBlock)
-        val shift = Modifier.fillMaxSize().offset { IntOffset((-vm.playhead / 1000f * dpPerSec * density).toInt(), 0) }
+        // El contenedor abarca todo el proyecto: si no, lo que queda fuera de sus bordes no recibe toques.
+        val total = (center + w(vm.project.durationMs) + screen).coerceAtMost(maxBlock)
+        val shift = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(total).fillMaxHeight().offset { IntOffset((-vm.playhead / 1000f * dpPerSec * density).toInt(), 0) }
 
         // La capa elegida siempre queda a la vista.
         val viewport = maxHeight
