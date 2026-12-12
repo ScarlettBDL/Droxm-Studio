@@ -98,7 +98,8 @@ fun PanelContent(
     vm: EditorViewModel, title: String, picker: Pickers, onWrite: () -> Unit, onClose: () -> Unit,
 ) {
     when (title) {
-        "Elementos" -> Actions(listOf(
+        "Elementos" -> {
+          Actions(listOf(
             Action("Imagen", Icons.Rounded.Image) { onClose(); picker.image() },
             Action("Lápiz", Icons.Rounded.Draw) { onClose(); vm.startDrawing(true) },
             Action("Puntos", Icons.Rounded.Polyline) { onClose(); vm.startDrawing(false) },
@@ -106,9 +107,10 @@ fun PanelContent(
             Action("Círculo", Icons.Rounded.RadioButtonUnchecked) { onClose(); vm.addShape(Kind.CIRCLE) },
             Action("Triángulo", Icons.Rounded.ChangeHistory) { onClose(); vm.addShape(Kind.TRIANGLE) },
             Action("Estrella", Icons.Rounded.StarOutline) { onClose(); vm.addShape(Kind.STAR) },
-        ))
-        Chips(listOf("😀", "😂", "😍", "😎", "🔥", "✨", "❤️", "👍", "🎉", "💯", "👀", "💥"), null, { it }) { e ->
+          ))
+          Chips(listOf("😀", "😂", "😍", "😎", "🔥", "✨", "❤️", "👍", "🎉", "💯", "👀", "💥"), null, { it }) { e ->
             onClose(); vm.addText(e)
+          }
         }
         "Audio" -> Actions(listOf(
             Action("Elegir", Icons.Rounded.LibraryMusic) { onClose(); picker.music() },
