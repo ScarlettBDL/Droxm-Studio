@@ -82,6 +82,17 @@ class SmokeTest {
     }
 
     @Test
+    fun exportaMovimientoGiroYMuchosClips() {
+        val uri = image()
+        val motions = Motion.entries
+        val clips = (0 until 12).map { i ->
+            Clip(i + 1L, uri, true, 600_000, 0, 700, 640, 480,
+                motion = motions[i % motions.size], turn = i % 4, mirror = i % 2 == 1)
+        }
+        export(Project(clips = clips, layers = layers(uri)))
+    }
+
+    @Test
     fun dibujaYExportaPlantillasGruposYTrazos() {
         val uri = image()
         val words = listOf("una", "dos", "tres", "cuatro").mapIndexed { i, w -> Word(w, i * 300L, i * 300L + 250) }

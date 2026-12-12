@@ -107,6 +107,9 @@ fun PanelContent(
             Action("Triángulo", Icons.Rounded.ChangeHistory) { onClose(); vm.addShape(Kind.TRIANGLE) },
             Action("Estrella", Icons.Rounded.StarOutline) { onClose(); vm.addShape(Kind.STAR) },
         ))
+        Chips(listOf("😀", "😂", "😍", "😎", "🔥", "✨", "❤️", "👍", "🎉", "💯", "👀", "💥"), null, { it }) { e ->
+            onClose(); vm.addText(e)
+        }
         "Audio" -> Actions(listOf(
             Action("Elegir", Icons.Rounded.LibraryMusic) { onClose(); picker.music() },
         ))
@@ -183,6 +186,17 @@ private fun Style(vm: EditorViewModel) {
     if (vm.multi == null && l.kind == Kind.PATH) {
         TextButton(onClick = vm::editPoints) { Text("Editar puntos") }
         Setting(vm, "Grosor", l.stroke, 0.003f..0.06f) { v -> vm.editLayer { it.copy(stroke = v) } }
+    }
+    if (list.all { it.kind == Kind.TEXT }) {
+        Label("Estilos rápidos")
+        val presets = listOf<Pair<String, (Layer) -> Layer>>(
+            "Título" to { it.copy(font = Font.COND, fx = Fx.SHADOW, color = 0xFFFFFFFF.toInt()) },
+            "Neón" to { it.copy(font = Font.SANS, fx = Fx.GLOW, color = 0xFF22D3EE.toInt()) },
+            "Meme" to { it.copy(font = Font.COND, fx = Fx.OUTLINE, color = 0xFFFFFFFF.toInt()) },
+            "Cartel" to { it.copy(font = Font.SANS, fx = Fx.BOX, color = 0xFFFACC15.toInt()) },
+            "Elegante" to { it.copy(font = Font.SERIF, fx = Fx.SHADOW, color = 0xFFF5E6C8.toInt()) },
+        )
+        Chips(presets, null, { it.first }) { (_, f) -> vm.apply(f) }
     }
     Swatches(l.color) { c -> vm.apply { it.copy(color = c) } }
     val textual = list.any { it.kind == Kind.TEXT || it.kind == Kind.SUBS }
@@ -334,6 +348,7 @@ private fun More(vm: EditorViewModel, onWrite: () -> Unit, onClose: () -> Unit) 
         }
         if (layer?.kind == Kind.GROUP) actions += Action("Separar", Icons.Rounded.LayersClear) { onClose(); vm.ungroup() }
         if (clip != null) {
+            if (!clip.isImage) actions += Action("Congelar", Icons.Rounded.AcUnit) { vm.freeze() }
             actions += Action("Antes", Icons.AutoMirrored.Rounded.ArrowBack) { vm.move(-1) }
             actions += Action("Después", Icons.AutoMirrored.Rounded.ArrowForward) { vm.move(1) }
             if (!clip.isImage) actions += Action("Sacar audio", Icons.Rounded.GraphicEq) { onClose(); vm.extractAudio() }

@@ -720,6 +720,78 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Divide la capa elegida o, si no hay, el clip bajo el cursor. */
+    /** Cuadro del video (o la foto) bajo el cursor, tal como se ve sin capas. */
+    private fun frameAt(c: Clip, at: Long): Bitmap? =
+        if (c.isImage) renderer.bitmap(c.uri) else MediaMetadataRetriever().let { r ->
+            try {
+                r.setDataSource(getApplication<Application>(), Uri.parse(c.uri))
+                r.getFrameAtTime(c.sourceMs(at) * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
+            } catch (e: Exception) { null } finally { r.release() }
+        }
+
+    /** Deja quieto el cuadro actual durante unos segundos, en medio del clip. */
+    fun freeze() {
+        val i = project.clipIndexAt(playhead)
+        val c = project.clips.getOrNull(i)?.takeIf { !it.isImage } ?: run { message = "Elegí un punto sobre un video"; return }
+        val at = playhead - project.clipStart(i)
+        playing = false
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                val bmp = frameAt(c, at) ?: return@withContext null
+                val dir = java.io.File(getApplication<Application>().filesDir, "frames").apply { mkdirs() }
+                java.io.File(dir, "${System.currentTimeMillis()}.png").also { f ->
+                    f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }.let { it to bmp }
+            }
+            if (file == null) { message = "No se pudo tomar el cuadro"; return@launch }
+            val (f, bmp) = file
+            snapshot()
+            val frozen = Clip(newId(), Uri.fromFile(f).toString(), true, 600_000, 0, 2000, bmp.width, bmp.height)
+            val parts = mutableListOf<Clip>()
+            if (at >= MIN_MS) parts += c.copy(durMs = at)
+            parts += frozen
+            if (c.durMs - at >= MIN_MS) parts += c.copy(id = newId(), trimMs = c.sourceMs(at), durMs = c.durMs - at)
+            val list = project.clips.toMutableList()
+            list.removeAt(i)
+            list.addAll(i, parts)
+            commit(project.copy(clips = list))
+        }
+    }
+
+    /** Guarda en la galería, como foto, lo que se ve en el cursor. */
+    fun saveFrame() {
+        val i = project.clipIndexAt(playhead)
+        val c = project.clips.getOrNull(i) ?: run { message = "No hay nada que guardar"; return }
+        val at = playhead - project.clipStart(i)
+        val t = playhead
+        val p = project
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val base = frameAt(c, at)!!
+                    val out = Bitmap.createBitmap(p.ratio.w, p.ratio.h, Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(out)
+                    canvas.drawColor(android.graphics.Color.BLACK)
+                    val k = minOf(out.width / base.width.toFloat(), out.height / base.height.toFloat())
+                    val w = base.width * k
+                    val h = base.height * k
+                    canvas.drawBitmap(base, null, android.graphics.RectF((out.width - w) / 2, (out.height - h) / 2,
+                        (out.width + w) / 2, (out.height + h) / 2), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                    renderer.draw(canvas, out.width.toFloat(), out.height.toFloat(), t, p)
+                    val resolver = getApplication<Application>().contentResolver
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "Droxm_${System.currentTimeMillis()}.png")
+                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/DroxmStudio")
+                    }
+                    val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
+                    resolver.openOutputStream(uri)!!.use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }.isSuccess
+            }
+            message = if (ok) "Cuadro guardado en Imágenes/DroxmStudio" else "No se pudo guardar el cuadro"
+        }
+    }
+
     fun split() {
         val layer = selectedLayer
         if (layer != null) {
