@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposePath
@@ -145,7 +146,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                 val ap = audio.getOrPut(a.id) {
                     ExoPlayer.Builder(context).build().apply { setMediaItem(MediaItem.fromUri(Uri.parse(a.uri))); prepare() }
                 }
-                ap.volume = a.volume
+                ap.volume = a.volume * a.fadeGain(t - a.startMs)
                 if (vm.playing && t >= a.startMs && t < a.endMs) {
                     val want = a.trimMs + t - a.startMs
                     if (!ap.playWhenReady || abs(ap.currentPosition - want) > 250) ap.seekTo(want)
@@ -240,7 +241,19 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                 }
             } else {
                 val cr = if (clip.width > 0 && clip.height > 0) clip.width.toFloat() / clip.height else ratio
-                val fit = if (cr > ratio) Modifier.size(boxW, boxW / cr) else Modifier.size(boxH * cr, boxH)
+                // Con un cuarto de vuelta el cuadro se acomoda con los lados cambiados.
+                val odd = clip.turn % 2 == 1
+                val (bw, bh) = if (odd) boxH to boxW else boxW to boxH
+                val fitted = if (cr > bw / bh) Modifier.size(bw, bw / cr) else Modifier.size(bh * cr, bh)
+                val begin = p.clipStart(index)
+                // Se lee el tiempo al dibujar, sin volver a componer en cada cuadro.
+                val fit = fitted.graphicsLayer {
+                    val (s, tx) = clip.motion.at(((vm.playhead - begin) / clip.durMs.toFloat()).coerceIn(0f, 1f))
+                    scaleX = s * if (clip.mirror) -1f else 1f
+                    scaleY = s
+                    rotationZ = clip.turn * 90f
+                    translationX = tx * boxW.toPx() / 2
+                }
                 if (clip.isImage) {
                     vm.renderer.bitmap(clip.uri)?.let {
                         Image(it.asImageBitmap(), null, fit, contentScale = ContentScale.Fit,

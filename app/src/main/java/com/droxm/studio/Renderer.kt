@@ -9,7 +9,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private const val ANIM_MS = 500L
-private const val TRANSITION_MS = 400L
+internal const val TRANSITION_MS = 400L
 
 /** Un solo dibujante para la vista previa y la exportación: lo que ves es lo que sale. */
 class Renderer(private val context: Context) {

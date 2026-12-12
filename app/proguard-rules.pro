@@ -1,0 +1,7 @@
+-dontobfuscate
+-keep class com.droxm.studio.** { *; }
+-keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { public *; }
+-dontwarn java.awt.**
+-dontwarn javax.annotation.**

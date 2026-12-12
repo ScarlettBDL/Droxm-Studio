@@ -77,8 +77,13 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
     ) {
         val screen = maxWidth
         val center = screen / 2
-        fun x(ms: Long) = center + ((ms - vm.playhead) / 1000f * dpPerSec).dp
-        fun w(ms: Long) = (ms / 1000f * dpPerSec).dp
+        // Las posiciones no dependen del cursor: todo se desplaza de una vez al dibujar,
+        // así que mover el tiempo no vuelve a componer los bloques.
+        fun x(ms: Long) = center + (ms / 1000f * dpPerSec).dp
+        // Compose no admite medidas enormes: se acota el ancho máximo de un bloque.
+        val maxBlock = (200_000f / density).dp
+        fun w(ms: Long) = (ms / 1000f * dpPerSec).dp.coerceAtMost(maxBlock)
+        val shift = Modifier.fillMaxSize().offset { IntOffset((-vm.playhead / 1000f * dpPerSec * density).toInt(), 0) }
 
         // La capa elegida siempre queda a la vista.
         val viewport = maxHeight
@@ -87,14 +92,14 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
             if (i >= 0) scroll.animateScrollTo(((18 + 56 + 36 * (i + 1) - viewport.value) * density).toInt().coerceAtLeast(0))
         }
 
-        Column(Modifier.fillMaxSize().padding(top = 18.dp).verticalScroll(scroll, enabled = false).padding(bottom = 8.dp)) {
+        Column(shift.padding(top = 18.dp).verticalScroll(scroll, enabled = false).padding(bottom = 8.dp)) {
             Box(Modifier.fillMaxWidth().height(56.dp)) {
                 var start = 0L
                 vm.project.clips.forEach { c ->
                     val left = x(start)
                     val width = w(c.durMs)
                     start += c.durMs
-                    if (left < screen && left + width > 0.dp) {
+                    run {
                         Block(left, width, 56, Surface2, c.id == vm.selected, { vm.select(c.id) },
                             handles = Handles(vm, dpPerSec, density)) {
                             vm.thumbs[c.uri]?.let { Filmstrip(it) }
@@ -148,11 +153,14 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
         // Regla de tiempo: marcas cada tantos segundos según el zoom.
         val step = when { dpPerSec >= 120 -> 1; dpPerSec >= 40 -> 2; dpPerSec >= 16 -> 5; else -> 15 }
         val half = (screen.value / 2 / dpPerSec).toInt() + step
-        val now = (vm.playhead / 1000).toInt()
-        for (sec in (now - half).coerceAtLeast(0)..(now + half)) {
-            if (sec % step == 0 && sec * 1000L <= vm.project.durationMs) {
-                Text("%d:%02d".format(sec / 60, sec % 60), color = Muted, fontSize = 9.sp,
-                    modifier = Modifier.offset(x = x(sec * 1000L) - 8.dp))
+        // Solo cambia al pasar de una marca a otra.
+        val now by remember(step) { derivedStateOf { (vm.playhead / 1000).toInt() / step * step } }
+        Box(shift) {
+            for (sec in (now - half).coerceAtLeast(0)..(now + half)) {
+                if (sec % step == 0 && sec * 1000L <= vm.project.durationMs) {
+                    Text("%d:%02d".format(sec / 60, sec % 60), color = Muted, fontSize = 9.sp,
+                        modifier = Modifier.offset(x = x(sec * 1000L) - 8.dp))
+                }
             }
         }
         Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Color.White))

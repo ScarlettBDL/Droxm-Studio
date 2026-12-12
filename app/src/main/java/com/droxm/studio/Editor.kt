@@ -222,8 +222,9 @@ private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
         clip != null -> listOfNotNull(
             if (clip.isImage) null else ToolItem("Velocidad", Icons.Rounded.Speed),
             ToolItem("Color", Icons.Rounded.AutoAwesome),
+            ToolItem("Movimiento", Icons.Rounded.ZoomIn),
             ToolItem("Transición", Icons.Rounded.Compare), more)
-        layer?.kind == Kind.AUDIO -> listOf(ToolItem("Volumen", Icons.Rounded.VolumeUp), more)
+        layer?.kind == Kind.AUDIO -> listOf(ToolItem("Volumen", Icons.Rounded.VolumeUp), ToolItem("Fundido", Icons.Rounded.GraphicEq), more)
         layer?.kind == Kind.SUBS -> listOf(ToolItem("Plantilla", Icons.Rounded.AutoAwesome),
             ToolItem("Palabras", Icons.Rounded.Edit), adjust, keys, more)
         layer != null -> listOf(style, animate, adjust, keys, more)

@@ -120,6 +120,17 @@ fun PanelContent(
         "Volumen" -> vm.selectedLayer?.let { l ->
             Setting(vm, "Volumen", l.volume, 0f..1f) { v -> vm.editLayer { it.copy(volume = v) } }
         }
+        "Fundido" -> vm.selectedLayer?.let { l ->
+            Setting(vm, "Al empezar", l.fadeInMs / 1000f, 0f..5f) { v -> vm.editLayer { it.copy(fadeInMs = (v * 1000).toLong()) } }
+            Setting(vm, "Al terminar", l.fadeOutMs / 1000f, 0f..5f) { v -> vm.editLayer { it.copy(fadeOutMs = (v * 1000).toLong()) } }
+        }
+        "Movimiento" -> vm.selectedClip?.let { c ->
+            Chips(Motion.entries, c.motion, { it.label }) { m -> vm.snapshot(); vm.editClip { it.copy(motion = m) } }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Girar 90°") { vm.snapshot(); vm.editClip { it.copy(turn = (it.turn + 1) % 4) } }
+                Pill(if (c.mirror) "Espejo ✓" else "Espejo") { vm.snapshot(); vm.editClip { it.copy(mirror = !it.mirror) } }
+            }
+        }
         "Velocidad" -> vm.selectedClip?.let { c ->
             Chips(listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f), c.speed, { "${it}x".replace(".0x", "x") }, onPick = vm::setSpeed)
             Setting(vm, "Volumen", c.volume, 0f..1f) { v -> vm.editClip { it.copy(volume = v) } }

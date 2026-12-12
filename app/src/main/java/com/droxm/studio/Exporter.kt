@@ -8,7 +8,13 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.media3.common.C
 import androidx.media3.common.Effect
+import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.effect.MatrixTransformation
+import androidx.media3.effect.ScaleAndRotateTransformation
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
@@ -31,8 +37,9 @@ private class LayersOverlay(
 ) : BitmapOverlay() {
     private var firstUs = Long.MIN_VALUE
     private var flip = 0
-    private val buffers = Array(2) {
-        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    // Se crean al pedir el primer cuadro: con muchos clips no se reservan todos de golpe.
+    private val buffers by lazy {
+        Array(2) { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) }
     }
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
@@ -43,6 +50,33 @@ private class LayersOverlay(
         out.eraseColor(Color.TRANSPARENT)
         renderer.draw(Canvas(out), out.width.toFloat(), out.height.toFloat(), t, project)
         return out
+    }
+}
+
+/** Baja o sube el volumen en los extremos del audio (solo PCM de 16 bits). */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class FadeProcessor(val inMs: Long, val outMs: Long, val totalMs: Long) : BaseAudioProcessor() {
+    private var frames = 0L
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val out = replaceOutputBuffer(inputBuffer.remaining()).order(ByteOrder.nativeOrder())
+        val channels = inputAudioFormat.channelCount
+        val rate = inputAudioFormat.sampleRate
+        val src = inputBuffer.order(ByteOrder.nativeOrder())
+        while (src.remaining() >= 2 * channels) {
+            val ms = frames * 1000f / rate
+            var g = 1f
+            if (inMs > 0 && ms < inMs) g = minOf(g, ms / inMs)
+            if (outMs > 0 && totalMs - ms < outMs) g = minOf(g, ((totalMs - ms) / outMs).coerceAtLeast(0f))
+            repeat(channels) { out.putShort((src.getShort() * g).toInt().toShort()) }
+            frames++
+        }
+        out.flip()
     }
 }
 
@@ -102,8 +136,19 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
                 audio.add(SonicAudioProcessor().apply { setSpeed(c.speed) })
             }
             if (!c.isImage && c.volume != 1f) audio.add(volume(c.volume))
+            if (c.turn != 0 || c.mirror) video.add(ScaleAndRotateTransformation.Builder()
+                .setScale(if (c.mirror) -1f else 1f, 1f)
+                .setRotationDegrees(((4 - c.turn) % 4) * 90f).build())
             video.add(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
-            video.add(OverlayEffect(listOf<TextureOverlay>(
+            if (c.motion != Motion.NONE) {
+                var first = Long.MIN_VALUE
+                video.add(MatrixTransformation { us ->
+                    if (first == Long.MIN_VALUE) first = us
+                    val (s, tx) = c.motion.at(((us - first) / 1000f / c.durMs).coerceIn(0f, 1f))
+                    android.graphics.Matrix().apply { setScale(s, s); postTranslate(tx, 0f) }
+                })
+            }
+            if (needsOverlay(p, i)) video.add(OverlayEffect(listOf<TextureOverlay>(
                 LayersOverlay(renderer, p, p.clipStart(i), width, height))))
             val edited = EditedMediaItem.Builder(item.build()).setEffects(Effects(audio, video))
             if (c.isImage) edited.setDurationUs(c.durMs * 1000).setFrameRate(30)
@@ -118,13 +163,22 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
             val seq = EditedMediaItemSequence.Builder().experimentalSetForceAudioTrack(true)
             if (a.startMs > 0) seq.addGap(a.startMs * 1000)
             seq.addItem(EditedMediaItem.Builder(item).setRemoveVideo(true)
-                .setEffects(Effects(listOf<AudioProcessor>(volume(a.volume)), listOf())).build())
+                .setEffects(Effects(listOfNotNull<AudioProcessor>(volume(a.volume),
+                    if (a.fadeInMs > 0 || a.fadeOutMs > 0) FadeProcessor(a.fadeInMs, a.fadeOutMs, minOf(a.durMs, p.durationMs - a.startMs)) else null), listOf())).build())
             sequences.add(seq.build())
         }
         return Composition.Builder(sequences)
             .experimentalSetForceAudioTrack(true)
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
             .build()
+    }
+
+    /** Sin capas ni transiciones sobre este clip no hace falta dibujar nada encima. */
+    private fun needsOverlay(p: Project, i: Int): Boolean {
+        val from = p.clipStart(i) - TRANSITION_MS
+        val to = p.clipStart(i) + p.clips[i].durMs + TRANSITION_MS
+        if (p.clips.any { it.transition != Transition.NONE }) return true
+        return p.layers.any { it.kind != Kind.AUDIO && it.startMs < to && it.startMs + it.durMs > from }
     }
 
     private fun volume(level: Float) = ChannelMixingAudioProcessor().apply {
