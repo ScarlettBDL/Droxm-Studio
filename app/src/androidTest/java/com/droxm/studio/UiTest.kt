@@ -291,9 +291,9 @@ class UiTest {
     fun efectosSonidosYCapas() {
         val photo = image()
         val store = Store(context)
-        store.save(Entry(Info(7, "Efectos"), Project(listOf(Clip(1, photo, true, 600_000, 0, 4000, 720, 1280)))))
+        store.save(Entry(Info(7, "Prueba FX"), Project(listOf(Clip(1, photo, true, 600_000, 0, 4000, 720, 1280)))))
         ActivityScenario.launch(MainActivity::class.java).use {
-            rule.onNodeWithText("Efectos").performClick()
+            rule.onNodeWithText("Prueba FX").performClick()
             shot("15-editor-nuevo")
             rule.onNodeWithText("Efectos").performClick()
             shot("16-panel-efectos")
