@@ -1,5 +1,7 @@
 package com.droxm.studio
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -29,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -42,9 +45,12 @@ private fun time(ms: Long) = "%02d:%02d.%d".format(ms / 60000, ms / 1000 % 60, m
 
 @Composable
 fun Editor(vm: EditorViewModel) {
+    var full by remember { mutableStateOf(false) }
     BackHandler {
         when {
             vm.draft != null -> vm.draft = null
+            full -> full = false
+            vm.panel != null -> vm.panel = null
             vm.multi != null -> vm.endMulti()
             vm.selected != null -> vm.select(null)
             else -> vm.close()
@@ -57,20 +63,38 @@ fun Editor(vm: EditorViewModel) {
         onDispose { view.keepScreenOn = false }
     }
 
-    var open by remember(vm.selected, vm.multi != null) { mutableStateOf<String?>(null) }
+    val open = vm.panel
     val picker = rememberPickers(vm)
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        TopBar(vm)
-        Preview(vm, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), onAdd = picker.media)
+        if (!full) TopBar(vm)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Preview(vm, Modifier.fillMaxSize().padding(horizontal = 12.dp), onAdd = picker.media)
+            if (vm.draft == null) Column(Modifier.align(Alignment.BottomEnd).padding(end = 4.dp)) {
+                FloatButton(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Pantalla completa", false) { full = !full }
+                FloatButton(Icons.Rounded.GridOn, "Guías", vm.guides) { vm.guides = !vm.guides }
+            }
+        }
         if (vm.draft != null) {
             DrawingBar(vm)
         } else {
             Transport(vm)
             ProgressBar(vm, Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(22.dp).testTag("progreso"))
-            // Con un panel abierto la línea se achica para no quitarle lugar al video.
-            Timeline(vm, Modifier.fillMaxWidth().height(if (open == null) 140.dp else 100.dp))
-            Dock(vm, picker, open) { open = it }
+            if (vm.recording) Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.Center) {
+                Pill("■  Detener grabación", onClick = vm::stopRecording)
+            } else if (!full) {
+                // Con un panel abierto la línea se achica para no quitarle lugar al video.
+                Box {
+                    Timeline(vm, Modifier.fillMaxWidth().height(if (open == null) 190.dp else 100.dp))
+                    if (open == null && vm.selected == null && vm.multi == null) {
+                        Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(44.dp).clip(RoundedCornerShape(14.dp))
+                            .background(AccentBrush).clickable(onClick = picker.media), Alignment.Center) {
+                            Icon(Icons.Rounded.Add, "Añadir", tint = Color.White)
+                        }
+                    }
+                }
+                Dock(vm, picker)
+            }
         }
     }
 
@@ -79,6 +103,14 @@ fun Editor(vm: EditorViewModel) {
     }
     vm.working?.let { text ->
         Busy(text, Regex("""(\d+)%""").find(text)?.groupValues?.get(1)?.toFloat()?.div(100), vm::cancelWork)
+    }
+}
+
+@Composable
+private fun FloatButton(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+    Box(Modifier.padding(bottom = 4.dp).size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x99000000))
+        .clickable(onClick = onClick), Alignment.Center) {
+        Icon(icon, label, Modifier.size(20.dp), tint = if (on) Accent else Color.White)
     }
 }
 
@@ -99,12 +131,14 @@ private fun Busy(title: String, progress: Float?, onCancel: () -> Unit) {
 private fun TopBar(vm: EditorViewModel) {
     val info = vm.info ?: return
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(4.dp, 4.dp, 12.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = vm::close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver al inicio") }
+    Row(Modifier.fillMaxWidth().padding(4.dp, 4.dp, 10.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        SmallButton(Icons.Rounded.Home, "Volver al inicio", onClick = vm::close)
+        SmallButton(Icons.AutoMirrored.Rounded.Undo, "Deshacer", vm.canUndo, onClick = vm::undo)
+        SmallButton(Icons.AutoMirrored.Rounded.Redo, "Rehacer", vm.canRedo, onClick = vm::redo)
         Box(Modifier.weight(1f)) {
             Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable { menu = true }.padding(horizontal = 4.dp)) {
                 Text(info.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${vm.project.ratio.label} · ${if (info.hd) "1080p" else "720p"} · ${spent(info.workMs)}",
+                Text("${if (info.hd) "1080p" else "720p"} · ${spent(info.workMs)}",
                     color = Muted, fontSize = 11.sp)
             }
             DropdownMenu(menu, { menu = false }) {
@@ -118,6 +152,9 @@ private fun TopBar(vm: EditorViewModel) {
                 DropdownMenuItem({ Text("Exportar en 1080p") }, { menu = false; vm.setQuality(true) })
             }
         }
+        Text("${vm.project.ratio.label} ▾", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50)).background(Surface2)
+                .clickable { menu = true }.padding(horizontal = 10.dp, vertical = 8.dp))
         Pill("Exportar", enabled = vm.project.clips.isNotEmpty(), onClick = vm::export)
     }
 }
@@ -142,14 +179,22 @@ private fun Transport(vm: EditorViewModel) {
                 Modifier.size(30.dp))
         }
         Row(Modifier.weight(1f), Arrangement.End) {
-            IconButton(onClick = { if (vm.multi == null) vm.startMulti() else vm.endMulti() },
-                enabled = vm.project.layers.isNotEmpty()) {
-                Icon(Icons.Rounded.Checklist, "Seleccionar varias",
-                    tint = if (vm.multi != null) Accent else LocalContentColor.current)
-            }
-            IconButton(onClick = vm::undo, enabled = vm.canUndo) { Icon(Icons.AutoMirrored.Rounded.Undo, "Deshacer") }
-            IconButton(onClick = vm::redo, enabled = vm.canRedo) { Icon(Icons.AutoMirrored.Rounded.Redo, "Rehacer") }
+            SmallButton(Icons.Rounded.Diamond, "Keyframe", vm.selectedLayer != null, onClick = vm::toggleKey)
+            SmallButton(Icons.Rounded.AlignHorizontalCenter, "Imán", tint = if (vm.magnet) Accent else null) { vm.magnet = !vm.magnet }
+            SmallButton(Icons.Rounded.Checklist, "Seleccionar varias", vm.project.layers.isNotEmpty(),
+                if (vm.multi != null) Accent else null) { if (vm.multi == null) vm.startMulti() else vm.endMulti() }
+            SmallButton(Icons.Rounded.Layers, "Ver capas") { vm.panel = if (vm.panel == "Capas") null else "Capas" }
         }
+    }
+}
+
+@Composable
+private fun SmallButton(
+    icon: ImageVector, label: String, enabled: Boolean = true, tint: Color? = null, onClick: () -> Unit,
+) {
+    IconButton(onClick, Modifier.size(36.dp), enabled = enabled) {
+        Icon(icon, label, Modifier.size(21.dp),
+            tint = tint ?: LocalContentColor.current)
     }
 }
 
@@ -174,31 +219,45 @@ private fun ProgressBar(vm: EditorViewModel, modifier: Modifier) {
     }
 }
 
-/** Parte de abajo: una barra corta de herramientas, o el panel de la que se abrió. */
+/** Parte de abajo: las herramientas de lo que está elegido, o el panel de la que se abrió. */
 @Composable
-private fun Dock(vm: EditorViewModel, picker: Pickers, open: String?, onOpen: (String?) -> Unit) {
+private fun Dock(vm: EditorViewModel, picker: Pickers) {
     var writing by remember { mutableStateOf(false) }
+    var tall by remember(vm.panel) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(Surface1)) {
-        val title = open
+        val title = vm.panel
         if (title != null) {
+            // Tocar la barrita agranda el panel.
+            Box(Modifier.fillMaxWidth().height(16.dp).clickable { tall = !tall }.testTag("agrandar"), Alignment.Center) {
+                Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(Surface2))
+            }
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                IconButton(onClick = { onOpen(null) }) { Icon(Icons.Rounded.Check, "Listo", tint = Accent) }
+                IconButton(onClick = { vm.panel = null }) { Icon(Icons.Rounded.Check, "Listo", tint = Accent) }
             }
-            Column(Modifier.fillMaxWidth().height(184.dp).verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-                PanelContent(vm, title, picker, onWrite = { writing = true }) { onOpen(null) }
+            key(title) {
+                Column(Modifier.fillMaxWidth().height(if (tall) 330.dp else 184.dp).verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                    PanelContent(vm, title, picker, onWrite = { writing = true }) { vm.panel = null }
+                }
             }
         } else {
-            val tools = toolsFor(vm)
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceEvenly) {
-                tools.forEach { tool ->
-                    ToolButton(tool.icon, tool.label) {
-                        when (tool.label) {
-                            "Medios" -> picker.media()
-                            "Texto" -> writing = true
-                            else -> onOpen(tool.label)
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (vm.selected != null) IconButton(onClick = { vm.select(null) }, Modifier.size(40.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Deseleccionar")
+                }
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                    toolsFor(vm).forEach { tool ->
+                        ToolButton(tool.icon, tool.label) {
+                            when (tool.label) {
+                                "Medios" -> picker.media()
+                                "Texto" -> writing = true
+                                "Dividir" -> vm.split()
+                                "Duplicar" -> vm.duplicate()
+                                "Borrar" -> vm.delete()
+                                else -> vm.panel = tool.label
+                            }
                         }
                     }
                 }
@@ -216,7 +275,12 @@ private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
     val style = ToolItem("Estilo", Icons.Rounded.Palette)
     val adjust = ToolItem("Ajustar", Icons.Rounded.Tune)
     val keys = ToolItem("Keyframes", Icons.Rounded.Diamond)
+    val effects = ToolItem("Efectos", Icons.Rounded.AutoFixHigh)
+    val split = ToolItem("Dividir", Icons.Rounded.ContentCut)
+    val copy = ToolItem("Duplicar", Icons.Rounded.ContentCopy)
+    val delete = ToolItem("Borrar", Icons.Rounded.Delete)
     val more = ToolItem("Más", Icons.Rounded.MoreHoriz)
+    val common = listOf(split, copy, delete, more)
     val layer = vm.selectedLayer
     val clip = vm.selectedClip
     return when {
@@ -225,21 +289,24 @@ private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
             if (clip.isImage) null else ToolItem("Velocidad", Icons.Rounded.Speed),
             ToolItem("Color", Icons.Rounded.AutoAwesome),
             ToolItem("Movimiento", Icons.Rounded.ZoomIn),
-            ToolItem("Transición", Icons.Rounded.Compare), more)
-        layer?.kind == Kind.AUDIO -> listOf(ToolItem("Volumen", Icons.Rounded.VolumeUp), ToolItem("Fundido", Icons.Rounded.GraphicEq), more)
+            ToolItem("Transición", Icons.Rounded.Compare), effects) + common
+        layer?.kind == Kind.AUDIO -> listOf(ToolItem("Volumen", Icons.Rounded.VolumeUp),
+            ToolItem("Fundido", Icons.Rounded.GraphicEq)) + common
+        layer?.kind == Kind.FX -> listOf(ToolItem("Intensidad", Icons.Rounded.Tune)) + common
         layer?.kind == Kind.SUBS -> listOf(ToolItem("Plantilla", Icons.Rounded.AutoAwesome),
-            ToolItem("Palabras", Icons.Rounded.Edit), adjust, keys, more)
-        layer != null -> listOf(style, animate, adjust, keys, more)
+            ToolItem("Palabras", Icons.Rounded.Edit), adjust, keys) + common
+        layer != null -> listOf(style, animate, adjust, keys) + common
         else -> listOf(ToolItem("Medios", Icons.Rounded.AddPhotoAlternate), ToolItem("Texto", Icons.Rounded.TextFields),
             ToolItem("Subtítulos", Icons.Rounded.Subtitles), ToolItem("Elementos", Icons.Rounded.Category),
-            ToolItem("Audio", Icons.Rounded.MusicNote))
+            ToolItem("Audio", Icons.Rounded.MusicNote), effects, ToolItem("Capas", Icons.Rounded.Layers),
+            ToolItem("Fondos", Icons.Rounded.Wallpaper))
     }
 }
 
 @Composable
 fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(
-        Modifier.width(72.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        Modifier.width(68.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(38.dp).clip(CircleShape).background(Surface2), Alignment.Center) {
@@ -250,7 +317,10 @@ fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     }
 }
 
-class Pickers(val media: () -> Unit, val image: () -> Unit, val music: () -> Unit)
+class Pickers(
+    val media: () -> Unit, val image: () -> Unit, val music: () -> Unit,
+    val videoAudio: () -> Unit, val record: () -> Unit,
+)
 
 @Composable
 private fun rememberPickers(vm: EditorViewModel): Pickers {
@@ -260,10 +330,20 @@ private fun rememberPickers(vm: EditorViewModel): Pickers {
     }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(vm::addImage) }
     val music = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::addAudio) }
+    val context = LocalContext.current
+    val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) vm.startRecording() else vm.message = "Sin permiso de micrófono no se puede grabar"
+    }
     return Pickers(
         { media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
         { image.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         { music.launch(arrayOf("audio/*")) },
+        { music.launch(arrayOf("video/*")) },
+        {
+            vm.panel = null
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startRecording()
+            else mic.launch(Manifest.permission.RECORD_AUDIO)
+        },
     )
 }
 

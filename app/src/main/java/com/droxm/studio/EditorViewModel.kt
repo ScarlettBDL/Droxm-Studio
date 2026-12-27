@@ -39,6 +39,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Capas marcadas en modo de selección múltiple; null cuando está apagado. */
     var multi by mutableStateOf<Set<Long>?>(null)
     var guides by mutableStateOf(false)
+    /** Panel abierto en la barra de abajo. */
+    var panel by mutableStateOf<String?>(null)
+    var magnet by mutableStateOf(true)
+    /** Grabación de voz en curso. */
+    var recording by mutableStateOf(false)
+        private set
+    private var recorder: android.media.MediaRecorder? = null
+    private var recordFile: java.io.File? = null
+    private var recordStart = 0L
     var copiedStyle by mutableStateOf<Layer?>(null)
         private set
     /** Dibujo en curso. */
@@ -88,7 +97,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun touched() { lastTouch = SystemClock.elapsedRealtime() }
     fun resume() { resumed = true; touched() }
-    fun pause() { resumed = false; playing = false; flush() }
+    fun pause() { stopRecording(); resumed = false; playing = false; flush() }
 
     fun thumbFile(id: Long) = store.thumb(id)
 
@@ -104,7 +113,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val e = projects.find { it.info.id == id } ?: return
         history.clear(); future.clear(); thumbs.clear()
         playhead = 0; playing = false; selected = null; stopAt = null; dirty = false
-        multi = null; draft = null
+        multi = null; draft = null; panel = null
         project = e.project
         info = e.info
         touched()
@@ -112,9 +121,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun close() {
+        stopRecording()
         playing = false
         flush()
         cancelWork()
+        panel = null
         info = null
         selected = null
         multi = null
@@ -191,12 +202,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startMulti() {
+        panel = null
         multi = selectedLayer?.let { setOf(it.id) } ?: emptySet()
         selected = null
         playing = false
     }
 
-    fun endMulti() { multi = null }
+    fun endMulti() { multi = null; panel = null }
 
     fun selectAll() { multi = project.layers.map { it.id }.toSet() }
 
@@ -207,6 +219,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (id != null && project.layers.any { it.id == id }) multi = if (id in marked) marked - id else marked + id
             return
         }
+        if (selected != id) panel = null
         selected = id
         val l = selectedLayer ?: return
         if (playhead < l.startMs || playhead >= l.endMs) {
@@ -334,12 +347,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         addLayer(Layer(newId(), Kind.IMAGE, newStart(), 3000, uri = uri.toString()))
     }
 
-    fun addAudio(uri: Uri) {
+    fun addAudio(uri: Uri, at: Long? = null) {
         keep(uri)
         val meta = runCatching { metadata(uri) }.getOrNull()
         val dur = meta?.durMs ?: 0
         if (dur < MIN_MS || meta?.hasAudio != true) { message = "Ese archivo no tiene audio"; return }
-        val start = newStart()
+        val start = at ?: newStart()
         val left = (project.durationMs - start).coerceAtLeast(MIN_MS)
         addLayer(Layer(newId(), Kind.AUDIO, start, minOf(dur, left), uri = uri.toString(), srcMs = dur))
     }
@@ -348,7 +361,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun editLayer(f: (Layer) -> Layer) {
         val ids = multi ?: setOfNotNull(selected)
         if (ids.isEmpty()) return
-        set(project.copy(layers = project.layers.map { if (it.id in ids) f(it) else it }))
+        set(project.copy(layers = project.layers.map { if (it.id in ids && !it.locked) f(it) else it }))
     }
 
     /** Un cambio suelto (un toque) sobre las capas elegidas, con deshacer. */
@@ -360,6 +373,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Arrastre de un borde en la línea de tiempo. No crea punto de deshacer (ver [snapshot]). */
     fun resize(left: Boolean, delta: Long) {
+        if (selectedLayer?.locked == true) return
         selectedClip?.let { c ->
             val maxDur = if (c.isImage) c.srcMs else ((c.srcMs - c.trimMs) / c.speed).toLong()
             if (left) {
@@ -497,8 +511,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun delete() {
-        val ids = multi ?: setOfNotNull(selected)
-        if (ids.isEmpty()) return
+        val marked = multi ?: setOfNotNull(selected)
+        val ids = marked - project.layers.filter { it.locked }.map { it.id }.toSet()
+        if (ids.isEmpty()) { if (marked.isNotEmpty()) message = "La capa está bloqueada"; return }
         commit(project.copy(
             clips = project.clips.filterNot { it.id in ids },
             layers = project.layers.filterNot { it.id in ids }))
@@ -542,7 +557,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // --- Unir y separar ---
 
     fun group() {
-        val chosen = targets.filter { it.kind != Kind.AUDIO }
+        val chosen = targets.filter { it.kind != Kind.AUDIO && it.kind != Kind.FX && !it.locked }
         if (chosen.size < 2) { message = "Elegí al menos dos capas visibles"; return }
         val start = chosen.minOf { it.startMs }
         val group = Layer(newId(), Kind.GROUP, start, chosen.maxOf { it.endMs } - start,
@@ -806,6 +821,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun split() {
         val layer = selectedLayer
+        if (layer?.locked == true) { message = "La capa está bloqueada"; return }
         if (layer != null) {
             val at = playhead - layer.startMs
             if (at < MIN_MS || layer.durMs - at < MIN_MS) return
@@ -831,6 +847,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Recorta el inicio o el final de lo elegido hasta el cursor. */
     fun trim(start: Boolean) {
         selectedLayer?.let { l ->
+            if (l.locked) { message = "La capa está bloqueada"; return }
             val at = playhead - l.startMs
             if (start) {
                 if (l.durMs - at < MIN_MS) return
@@ -864,6 +881,111 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         editLayer { it.copy(startMs = playhead) }
     }
 
+    // --- Efectos, capas, fondos, sonidos y voz ---
+
+    fun addFx(fx: VideoFx) {
+        if (project.clips.isEmpty()) { message = "Agregá un video o una foto primero"; return }
+        val start = newStart()
+        addLayer(Layer(newId(), Kind.FX, start, minOf(2500, project.durationMs - start).coerceAtLeast(MIN_MS), videoFx = fx))
+        playRange(start, start + 2000)
+    }
+
+    private fun editById(id: Long, f: (Layer) -> Layer) =
+        commit(project.copy(layers = project.layers.map { if (it.id == id) f(it) else it }))
+
+    fun toggleHidden(id: Long) = editById(id) { it.copy(hidden = !it.hidden) }
+    fun toggleLock(id: Long) = editById(id) { it.copy(locked = !it.locked) }
+
+    fun moveOrder(id: Long, step: Int) {
+        val list = project.layers.toMutableList()
+        val i = list.indexOfFirst { it.id == id }
+        val j = i + step
+        if (i < 0 || j !in list.indices) return
+        list[i] = list[j].also { list[j] = list[i] }
+        commit(project.copy(layers = list))
+    }
+
+    /** Con el imán, el borde que quede cerca de un corte, del cursor o de otra capa se pega a él. */
+    fun snap(start: Long, layer: Layer, reach: Long): Long {
+        if (!magnet) return start
+        val marks = mutableListOf(0L, playhead)
+        for (i in 0..project.clips.size) marks += project.clipStart(i)
+        for (l in project.layers) if (l.id != layer.id) { marks += l.startMs; marks += l.endMs }
+        val moves = marks.flatMap { listOf(it - start, it - start - layer.durMs) }
+        val best = moves.minByOrNull { kotlin.math.abs(it) } ?: return start
+        return if (kotlin.math.abs(best) <= reach) (start + best).coerceAtLeast(0) else start
+    }
+
+    fun transitionToAll() {
+        val t = selectedClip?.transition ?: return
+        commit(project.copy(clips = project.clips.map { it.copy(transition = t) }))
+        message = "Transición aplicada a todos los cortes"
+    }
+
+    fun resetColor() {
+        snapshot()
+        editClip { it.copy(filter = Filter.NONE, filterAmount = 1f, bright = 0f, contrast = 1f, saturation = 1f,
+            exposure = 0f, temp = 0f, tint = 0f) }
+    }
+
+    /** Agrega un fondo liso o degradado como si fuera una foto. */
+    fun addBackground(from: Int, to: Int) {
+        val bmp = Bitmap.createBitmap(project.ratio.w, project.ratio.h, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(bmp).drawPaint(android.graphics.Paint().apply {
+            shader = android.graphics.LinearGradient(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), from, to,
+                android.graphics.Shader.TileMode.CLAMP)
+        })
+        val dir = java.io.File(getApplication<Application>().filesDir, "frames").apply { mkdirs() }
+        val file = java.io.File(dir, "bg_${newId()}.png")
+        file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val clip = Clip(newId(), Uri.fromFile(file).toString(), true, 600_000, 0, 3000, bmp.width, bmp.height)
+        commit(project.copy(clips = project.clips + clip))
+        loadThumb(clip)
+    }
+
+    fun addSound(sound: Sound) {
+        if (project.clips.isEmpty()) { message = "Agregá un video o una foto primero"; return }
+        addAudio(Uri.fromFile(sound.file(getApplication())))
+    }
+
+    /** Graba la voz mientras se reproduce el video desde el cursor. */
+    @Suppress("DEPRECATION")
+    fun startRecording() {
+        if (recording) return
+        if (project.clips.isEmpty()) { message = "Agregá un video o una foto primero"; return }
+        val dir = java.io.File(getApplication<Application>().filesDir, "voice").apply { mkdirs() }
+        val file = java.io.File(dir, "${System.currentTimeMillis()}.m4a")
+        val r = android.media.MediaRecorder()
+        runCatching {
+            r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+            r.setAudioSamplingRate(44100)
+            r.setAudioEncodingBitRate(128_000)
+            r.setOutputFile(file.absolutePath)
+            r.prepare()
+            r.start()
+        }.onFailure { r.release(); message = "No se pudo usar el micrófono"; return }
+        recorder = r
+        recordFile = file
+        recordStart = newStart()
+        playhead = recordStart
+        recording = true
+        stopAt = null
+        playing = true
+    }
+
+    fun stopRecording() {
+        val r = recorder ?: return
+        recorder = null
+        recording = false
+        playing = false
+        val ok = runCatching { r.stop() }.isSuccess
+        r.release()
+        val file = recordFile ?: return
+        if (ok) addAudio(Uri.fromFile(file), recordStart) else { file.delete(); message = "La grabación fue muy corta" }
+    }
+
     fun export() {
         val hd = info?.hd ?: true
         if (project.clips.isEmpty() || exporting != null) return
@@ -887,6 +1009,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        stopRecording()
         cancelWork()
         flush()
         exporter.cancel()

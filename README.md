@@ -7,11 +7,12 @@ Subí la carpeta a un repo de GitHub (con `.github/`). En **Actions → Build AP
 ## Incluye
 - Videos y fotos en línea de tiempo: dividir, recortar, reordenar, duplicar, borrar, deshacer
 - Capas de texto, imagen, formas y audio; mover, escalar y rotar con los dedos
-- Formatos 9:16, 16:9 y 1:1; autoguardado; exporta MP4 a Movies/DroxmStudio
+- Formatos 9:16, 16:9, 1:1 y 4:5; autoguardado; exporta MP4 a Movies/DroxmStudio
 - Keyframes con curvas, animaciones de entrada y salida, efectos, máscaras y fuentes
 - Subtítulos automáticos sin conexión (Vosk) con 8 plantillas animadas
 - Dibujo con lápiz o por puntos, selección múltiple, unir capas y curvas propias
 - Velocidad, volumen, filtros, ajustes de color y transiciones; extraer audio; 720p o 1080p
+- 19 efectos de video en capas, transiciones, fondos, sonidos, grabación de voz, capas con bloqueo e imán
 
 ## Pendiente
-Modos de fusión con el video, croma y fundidos de audio.
+Modos de fusión con el video, croma, video sobre video, invertir clip, curvas de velocidad y desenfoques.

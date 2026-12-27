@@ -286,4 +286,43 @@ class UiTest {
         assertEquals(5, subs.words.size)
         assertEquals(Template.JUMP, subs.template)
     }
+
+    @Test
+    fun efectosSonidosYCapas() {
+        val photo = image()
+        val store = Store(context)
+        store.save(Entry(Info(7, "Efectos"), Project(listOf(Clip(1, photo, true, 600_000, 0, 4000, 720, 1280)))))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.onNodeWithText("Efectos").performClick()
+            shot("15-editor-nuevo")
+            rule.onNodeWithText("Efectos").performClick()
+            shot("16-panel-efectos")
+            rule.mainClock.autoAdvance = false
+            rule.onNodeWithText("Shake").performClick()
+            run(2500)
+            rule.mainClock.autoAdvance = true
+            shot("17-con-efecto")
+            rule.onNodeWithContentDescription("Deseleccionar").performClick()
+            rule.onNodeWithText("Audio").performClick()
+            rule.onNodeWithText("Sonidos").performClick()
+            rule.onNodeWithText("Ding").performClick()
+            rule.onNodeWithContentDescription("Ver capas").performClick()
+            shot("18-capas")
+            rule.onNodeWithContentDescription("Volver al inicio").performClick()
+        }
+        val saved = Store(context).list().first().project
+        assertEquals(VideoFx.SHAKE, saved.layers.single { it.kind == Kind.FX }.videoFx)
+        assertEquals(1, saved.layers.count { it.kind == Kind.AUDIO })
+
+        // Todos los efectos y transiciones tienen que poder exportarse.
+        val fx = VideoFx.entries.mapIndexed { i, f -> Layer(100L + i, Kind.FX, i * 200L, 400, videoFx = f) }
+        val clips = Transition.entries.mapIndexed { i, t -> Clip(200L + i, photo, true, 600_000, 0, 800, 720, 1280, transition = t) }
+        val done = CountDownLatch(1)
+        var error: String? = null
+        instrumentation.runOnMainSync {
+            Exporter(context, Renderer(context)).start(Project(clips, saved.layers + fx), false) { error = it; done.countDown() }
+        }
+        assertTrue(done.await(240, TimeUnit.SECONDS))
+        assertNull(error)
+    }
 }

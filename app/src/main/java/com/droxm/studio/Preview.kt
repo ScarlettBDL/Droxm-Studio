@@ -157,7 +157,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
     }
 
     var fresh by remember { mutableStateOf(false) }
-    val matrix = clip?.colorMatrix()
+    val matrix = clip?.let { p.colorAt(it, vm.playhead) }
 
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val ratio = p.ratio.w.toFloat() / p.ratio.h
@@ -181,7 +181,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                 }
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoom, turn ->
-                        if (vm.draft != null || vm.targets.none { it.visibleAt(vm.playhead) }) return@detectTransformGestures
+                        if (vm.draft != null || vm.targets.none { it.visibleAt(vm.playhead) && it.kind != Kind.FX && !it.locked }) return@detectTransformGestures
                         if (fresh) { vm.playing = false; vm.snapshot(); fresh = false }
                         vm.transform(pan.x / size.width, pan.y / size.height, zoom, turn)
                     }
@@ -254,6 +254,15 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                     rotationZ = clip.turn * 90f
                     translationX = tx * boxW.toPx() / 2
                 }
+                // Los efectos de movimiento afectan al cuadro entero, igual que al exportar.
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    val g = vm.project.geomAt(vm.playhead)
+                    scaleX = g.scale
+                    scaleY = g.scale
+                    rotationZ = g.turn
+                    translationX = g.dx * size.width
+                    translationY = g.dy * size.height
+                }, contentAlignment = Alignment.Center) {
                 if (clip.isImage) {
                     vm.renderer.bitmap(clip.uri)?.let {
                         Image(it.asImageBitmap(), null, fit, contentScale = ContentScale.Fit,
@@ -271,6 +280,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                             },
                         )
                     }
+                }
                 }
             }
             Canvas(Modifier.fillMaxSize()) {

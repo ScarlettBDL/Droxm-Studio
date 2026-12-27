@@ -7,7 +7,11 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +36,7 @@ private fun Kind.color() = when (this) {
     Kind.AUDIO -> Color(0xFF3B82F6)
     Kind.SUBS -> Color(0xFF8B5CF6)
     Kind.GROUP -> Color(0xFF14B8A6)
+    Kind.FX -> Color(0xFF6A4BD8)
     else -> Color(0xFFEC4899)
 }
 
@@ -47,6 +52,7 @@ private fun Layer.label() = when (kind) {
     Kind.AUDIO -> "Audio"
     Kind.PATH -> "Dibujo"
     Kind.GROUP -> "Grupo (${children.size})"
+    Kind.FX -> "Efecto: ${videoFx.label}"
     Kind.SUBS -> "Subtítulos: " + words.take(6).joinToString(" ") { it.text }
 }
 
@@ -132,7 +138,8 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                                     change.consume()
                                     moved += amount.x
                                     val ms = (moved / density / dpPerSec * 1000).toLong()
-                                    vm.editLayer { it.copy(startMs = (start + ms).coerceAtLeast(0)) }
+                                    val reach = (10 / dpPerSec * 1000).toLong()
+                                    vm.editLayer { it.copy(startMs = vm.snap((start + ms).coerceAtLeast(0), it, reach)) }
                                 },
                             )
                         }
@@ -154,6 +161,32 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
                 }
             }
         }
+        // Iconos de cada pista, fijos a la izquierda.
+        Box(Modifier.padding(top = 18.dp).width(28.dp).fillMaxHeight().clipToBounds()) {
+            Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).offset { IntOffset(0, -scroll.value) }) {
+                TrackHead(Icons.Rounded.Movie, 56)
+                vm.project.layers.forEach { l ->
+                    Spacer(Modifier.height(6.dp))
+                    TrackHead(if (l.locked) Icons.Rounded.Lock else l.kind.icon(), 30)
+                }
+            }
+        }
+        // Botones de transición en cada corte.
+        if (vm.selectedClip == null && vm.multi == null) Box(shift.padding(top = 36.dp)) {
+            var cut = 0L
+            vm.project.clips.forEachIndexed { i, c ->
+                if (i > 0) Box(
+                    Modifier.offset(x = x(cut) - 10.dp, y = (-scroll.value / density).dp).size(20.dp)
+                        .clip(RoundedCornerShape(5.dp)).background(Color.White)
+                        .clickable { vm.select(c.id); vm.panel = "Transición" },
+                    Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Compare, "Transición", Modifier.size(14.dp),
+                        tint = if (c.transition == Transition.NONE) Color.Black else Accent)
+                }
+                cut += c.durMs
+            }
+        }
         // Regla de tiempo: marcas cada tantos segundos según el zoom.
         val step = when { dpPerSec >= 120 -> 1; dpPerSec >= 40 -> 2; dpPerSec >= 16 -> 5; else -> 15 }
         val half = (screen.value / 2 / dpPerSec).toInt() + step
@@ -168,6 +201,24 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier) {
             }
         }
         Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Color.White))
+    }
+}
+
+private fun Kind.icon() = when (this) {
+    Kind.TEXT -> Icons.Rounded.TextFields
+    Kind.IMAGE -> Icons.Rounded.Image
+    Kind.AUDIO -> Icons.Rounded.MusicNote
+    Kind.SUBS -> Icons.Rounded.Subtitles
+    Kind.FX -> Icons.Rounded.AutoFixHigh
+    Kind.PATH -> Icons.Rounded.Draw
+    Kind.GROUP -> Icons.Rounded.Layers
+    else -> Icons.Rounded.Category
+}
+
+@Composable
+private fun TrackHead(icon: ImageVector, height: Int) {
+    Box(Modifier.width(28.dp).height(height.dp).background(Surface1), Alignment.Center) {
+        Icon(icon, null, Modifier.size(15.dp), tint = Muted)
     }
 }
 

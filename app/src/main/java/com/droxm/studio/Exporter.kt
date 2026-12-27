@@ -129,8 +129,6 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
             }
             val video = mutableListOf<Effect>()
             val audio = mutableListOf<AudioProcessor>()
-            // El color va antes del encuadre para no teñir las bandas negras.
-            c.colorMatrix()?.let { video.add(rgbMatrix(it)) }
             if (!c.isImage && c.speed != 1f) {
                 video.add(SpeedChangeEffect(c.speed))
                 audio.add(SonicAudioProcessor().apply { setSpeed(c.speed) })
@@ -139,6 +137,16 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
             if (c.turn != 0 || c.mirror) video.add(ScaleAndRotateTransformation.Builder()
                 .setScale(if (c.mirror) -1f else 1f, 1f)
                 .setRotationDegrees(((4 - c.turn) % 4) * 90f).build())
+            val begin = p.clipStart(i)
+            val hasFx = p.layers.any { it.kind == Kind.FX && !it.hidden && it.startMs < begin + c.durMs && it.endMs > begin }
+            // El color va antes del encuadre para no teñir las bandas negras.
+            if (hasFx) {
+                var first = Long.MIN_VALUE
+                video.add(RgbMatrix { us, _ ->
+                    if (first == Long.MIN_VALUE) first = us
+                    glMatrix(p.colorAt(c, begin + (us - first) / 1000) ?: android.graphics.ColorMatrix().array)
+                })
+            } else c.colorMatrix()?.let { m -> val gl = glMatrix(m); video.add(RgbMatrix { _, _ -> gl }) }
             video.add(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
             if (c.motion != Motion.NONE) {
                 var first = Long.MIN_VALUE
@@ -146,6 +154,21 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
                     if (first == Long.MIN_VALUE) first = us
                     val (s, tx) = c.motion.at(((us - first) / 1000f / c.durMs).coerceIn(0f, 1f))
                     android.graphics.Matrix().apply { setScale(s, s); postTranslate(tx, 0f) }
+                })
+            }
+            if (hasFx) {
+                var first = Long.MIN_VALUE
+                video.add(MatrixTransformation { us ->
+                    if (first == Long.MIN_VALUE) first = us
+                    val g = p.geomAt(begin + (us - first) / 1000)
+                    val aspect = width.toFloat() / height
+                    android.graphics.Matrix().apply {
+                        // En OpenGL el eje Y va hacia arriba y ambos ejes miden de -1 a 1.
+                        setScale(aspect * g.scale, g.scale)
+                        postRotate(-g.turn)
+                        postScale(1 / aspect, 1f)
+                        postTranslate(g.dx * 2, -g.dy * 2)
+                    }
                 })
             }
             if (needsOverlay(p, i)) video.add(OverlayEffect(listOf<TextureOverlay>(
@@ -186,14 +209,11 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
     }
 
     /** Pasa la matriz 4x5 de Android a la matriz 4x4 por columnas de OpenGL. */
-    private fun rgbMatrix(m: FloatArray): RgbMatrix {
-        val gl = floatArrayOf(
-            m[0], m[5], m[10], 0f,
-            m[1], m[6], m[11], 0f,
-            m[2], m[7], m[12], 0f,
-            m[4] / 255f, m[9] / 255f, m[14] / 255f, 1f)
-        return RgbMatrix { _, _ -> gl }
-    }
+    private fun glMatrix(m: FloatArray) = floatArrayOf(
+        m[0], m[5], m[10], 0f,
+        m[1], m[6], m[11], 0f,
+        m[2], m[7], m[12], 0f,
+        m[4] / 255f, m[9] / 255f, m[14] / 255f, 1f)
 
     private fun clipping(from: Long, dur: Long) = MediaItem.ClippingConfiguration.Builder()
         .setStartPositionMs(from).setEndPositionMs(from + dur).build()

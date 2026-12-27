@@ -31,7 +31,9 @@ class Renderer(private val context: Context) {
     @Synchronized
     fun draw(canvas: Canvas, w: Float, h: Float, t: Long, project: Project) {
         drawTransition(canvas, w, h, t, project)
-        for (l in project.layers) if (l.visibleAt(t)) drawLayer(canvas, w, h, t - l.startMs, l)
+        // Los efectos van pegados al video, debajo de textos y figuras.
+        for (l in project.layers) if (l.kind == Kind.FX && l.visibleAt(t)) drawFx(canvas, w, h, t - l.startMs, l)
+        for (l in project.layers) if (l.kind != Kind.FX && l.visibleAt(t)) drawLayer(canvas, w, h, t - l.startMs, l)
     }
 
     /** Capa visible más arriba bajo el punto, para elegirla tocando la vista previa. */
@@ -75,7 +77,7 @@ class Renderer(private val context: Context) {
                     all.union(RectF(b.left * s, b.top * s, b.right * s, b.bottom * s))
                 }
             }
-            Kind.AUDIO -> RectF()
+            Kind.AUDIO, Kind.FX -> RectF()
             else -> box(w * 0.18f * s, w * 0.18f * s)
         }
     }
@@ -88,10 +90,30 @@ class Renderer(private val context: Context) {
             cut += c.durMs
             if (c.transition == Transition.NONE || dist >= TRANSITION_MS) continue
             paint.reset()
+            val cover = 1 - dist / TRANSITION_MS.toFloat()
+            paint.color = Color.BLACK
+            if (c.transition == Transition.IRIS) {
+                path.reset()
+                path.fillType = Path.FillType.EVEN_ODD
+                path.addRect(0f, 0f, w, h, Path.Direction.CW)
+                path.addCircle(w / 2, h / 2, kotlin.math.hypot(w, h) / 2 * (1 - cover), Path.Direction.CW)
+                canvas.drawPath(path, paint)
+                path.fillType = Path.FillType.WINDING
+                continue
+            }
+            if (c.transition == Transition.BLINDS) {
+                for (i in 0 until 8) canvas.drawRect(0f, h * i / 8, w, h * i / 8 + h / 8 * cover, paint)
+                continue
+            }
+            if (c.transition == Transition.BARS) {
+                for (i in 0 until 6) {
+                    val top = if (i % 2 == 0) 0f else h * (1 - cover)
+                    canvas.drawRect(w * i / 6, top, w * (i + 1) / 6 + 1, top + h * cover, paint)
+                }
+                continue
+            }
             if (c.transition == Transition.WIPE) {
                 // Una cortina negra avanza hasta el corte y sigue de largo.
-                val cover = 1 - dist / TRANSITION_MS.toFloat()
-                paint.color = Color.BLACK
                 if (t < cut - c.durMs) canvas.drawRect(0f, 0f, w * cover, h, paint)
                 else canvas.drawRect(w * (1 - cover), 0f, w, h, paint)
                 continue
@@ -145,7 +167,7 @@ class Renderer(private val context: Context) {
         when (l.kind) {
             Kind.TEXT -> drawText(canvas, w * 0.09f * s, l, typed)
             Kind.IMAGE -> drawImage(canvas, w * 0.25f * s, l)
-            Kind.AUDIO -> Unit
+            Kind.AUDIO, Kind.FX -> Unit
             Kind.PATH -> drawPath(canvas, w, s, l)
             Kind.SUBS -> drawWords(canvas, w, w * 0.105f * s, local + l.trimMs, l, alpha.coerceIn(0f, 1f))
             Kind.GROUP -> {

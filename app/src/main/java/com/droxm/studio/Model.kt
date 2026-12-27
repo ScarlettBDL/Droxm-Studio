@@ -109,7 +109,7 @@ data class Prop(val base: Float, val keys: List<Key> = emptyList()) {
 
 enum class Filter(val label: String) { NONE("Normal"), BW("B/N"), SEPIA("Sepia"), WARM("Cálido"), COLD("Frío"), VIVID("Vívido"), INVERT("Negativo"),
     CINE("Cine"), FADE("Desvaído"), DRAMA("Dramático"), NIGHT("Noche") }
-enum class Transition(val label: String) { NONE("Corte"), FADE("Fundido"), FLASH("Destello"), WIPE("Barrido") }
+enum class Transition(val label: String) { NONE("Corte"), FADE("Fundido"), FLASH("Destello"), WIPE("Barrido"), IRIS("Círculo"), BLINDS("Persianas"), BARS("Barras") }
 enum class Motion(val label: String) {
     NONE("Quieto"), ZOOM_IN("Acercar"), ZOOM_OUT("Alejar"), PAN_LEFT("A la izq."), PAN_RIGHT("A la der.");
 
@@ -150,13 +150,15 @@ data class Clip(
     val motion: Motion = Motion.NONE,
     /** Cuartos de vuelta a la derecha (0..3) y espejo horizontal. */
     val turn: Int = 0, val mirror: Boolean = false,
+    val filterAmount: Float = 1f, val exposure: Float = 0f, val temp: Float = 0f, val tint: Float = 0f,
 ) {
     /** Milisegundos del archivo original para un punto a [at] ms del inicio del clip. */
     fun sourceMs(at: Long) = trimMs + (at * speed).toLong()
 
     /** Matriz de color 4x5 del filtro y los ajustes, o null si no cambia nada. */
     fun colorMatrix(): FloatArray? {
-        if (filter == Filter.NONE && bright == 0f && contrast == 1f && saturation == 1f) return null
+        if (filter == Filter.NONE && bright == 0f && contrast == 1f && saturation == 1f &&
+            exposure == 0f && temp == 0f && tint == 0f) return null
         val m = ColorMatrix()
         when (filter) {
             Filter.NONE -> Unit
@@ -176,6 +178,11 @@ data class Clip(
             Filter.INVERT -> m.set(floatArrayOf(
                 -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))
         }
+        if (filter != Filter.NONE && filterAmount < 1f) m.set(mix(m.array.copyOf(), filterAmount))
+        if (exposure != 0f || temp != 0f || tint != 0f) m.postConcat(ColorMatrix().apply {
+            val e = 1 + exposure * 0.6f
+            setScale(e * (1 + temp * 0.2f), e * (1 + tint * 0.2f), e * (1 - temp * 0.2f), 1f)
+        })
         m.postConcat(ColorMatrix().apply { setSaturation(saturation) })
         val o = 128f * (1 - contrast) + bright * 100f
         m.postConcat(ColorMatrix(floatArrayOf(
@@ -184,7 +191,7 @@ data class Clip(
     }
 }
 
-enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS, HEART, ARROW }
+enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS, HEART, ARROW, FX }
 
 data class Layer(
     val id: Long, val kind: Kind,
@@ -205,6 +212,10 @@ data class Layer(
     val fadeInMs: Long = 0, val fadeOutMs: Long = 0,
     /** Oculta la capa en la vista previa y la exportación (en audio, la silencia). */
     val hidden: Boolean = false,
+    /** Bloqueada: no se mueve, recorta ni borra hasta desbloquearla. */
+    val locked: Boolean = false,
+    /** Solo en capas de efecto. */
+    val videoFx: VideoFx = VideoFx.SHAKE, val amount: Float = 0.7f,
 ) {
     /** Multiplicador de volumen [local] ms después del inicio de la capa. */
     fun fadeGain(local: Long): Float {
@@ -256,6 +267,8 @@ data class Project(
                 .put("bright", c.bright.toDouble()).put("contrast", c.contrast.toDouble())
                 .put("sat", c.saturation.toDouble()).put("trans", c.transition.name)
                 .put("motion", c.motion.name).put("turn", c.turn).put("mirror", c.mirror)
+                .put("famount", c.filterAmount.toDouble()).put("expo", c.exposure.toDouble())
+                .put("temp", c.temp.toDouble()).put("tint", c.tint.toDouble())
         }))
         .put("layers", JSONArray(layers.map { it.json() }))
         .toString()
@@ -272,7 +285,9 @@ data class Project(
                         it.enum("filter", Filter.NONE), it.optDouble("bright", 0.0).toFloat(),
                         it.optDouble("contrast", 1.0).toFloat(), it.optDouble("sat", 1.0).toFloat(),
                         it.enum("trans", Transition.NONE), it.enum("motion", Motion.NONE),
-                        it.optInt("turn", 0), it.optBoolean("mirror"))
+                        it.optInt("turn", 0), it.optBoolean("mirror"),
+                        it.optDouble("famount", 1.0).toFloat(), it.optDouble("expo", 0.0).toFloat(),
+                        it.optDouble("temp", 0.0).toFloat(), it.optDouble("tint", 0.0).toFloat())
                 },
                 layers = o.getJSONArray("layers").objects().map { layer(it) },
                 ratio = Ratio.valueOf(o.getString("ratio")),
@@ -293,6 +308,7 @@ data class Project(
             .put("words", JSONArray(words.map { JSONArray().put(it.text).put(it.startMs).put(it.endMs) }))
             .put("children", JSONArray(children.map { it.json() }))
             .put("hidden", hidden).put("fadeIn", fadeInMs).put("fadeOut", fadeOutMs)
+            .put("locked", locked).put("vfx", videoFx.name).put("amount", amount.toDouble())
 
         private fun JSONObject.arrays(key: String) =
             optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONArray(it) } }.orEmpty()
@@ -311,6 +327,8 @@ data class Project(
             o.enum("template", Template.HIGHLIGHT), o.optInt("highlight", 0xFFFACC15.toInt()), o.optInt("perLine", 3),
             o.optJSONArray("children")?.objects().orEmpty().map { layer(it) },
             hidden = o.optBoolean("hidden"), fadeInMs = o.optLong("fadeIn"), fadeOutMs = o.optLong("fadeOut"),
+            locked = o.optBoolean("locked"), videoFx = o.enum("vfx", VideoFx.SHAKE),
+            amount = o.optDouble("amount", 0.7).toFloat(),
         )
 
         private inline fun <reified T : Enum<T>> JSONObject.enum(key: String, default: T): T =
