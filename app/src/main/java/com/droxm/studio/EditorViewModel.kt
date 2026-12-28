@@ -883,6 +883,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Efectos, capas, fondos, sonidos y voz ---
 
+    /** Elige el clip bajo el cursor (si no hay uno elegido) y abre un panel de clip. */
+    fun openOnClip(name: String) {
+        val c = selectedClip ?: project.clips.getOrNull(project.clipIndexAt(playhead))
+        if (c == null) { message = "Agregá un video o una foto primero"; return }
+        select(c.id)
+        panel = name
+    }
+
     fun addFx(fx: VideoFx) {
         if (project.clips.isEmpty()) { message = "Agregá un video o una foto primero"; return }
         val start = newStart()

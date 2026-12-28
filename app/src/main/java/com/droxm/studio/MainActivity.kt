@@ -14,11 +14,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-val Bg = Color(0xFF0D0D12)
-val Surface1 = Color(0xFF17171F)
-val Surface2 = Color(0xFF262631)
-val Accent = Color(0xFF8B5CF6)
-val Muted = Color(0xFF9494A6)
+val Bg = Color(0xFF0B0B10)
+val Surface1 = Color(0xFF14141C)
+val Surface2 = Color(0xFF1D1D28)
+val Surface3 = Color(0xFF2A2A39)
+val Accent = Color(0xFF7C5CFF)
+val Accent2 = Color(0xFF2EE6C5)
+val Muted = Color(0xFF8D8DA3)
 
 class MainActivity : ComponentActivity() {
     private val vm: EditorViewModel by viewModels()
@@ -27,7 +29,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
-                primary = Accent, background = Bg, surface = Surface1, onPrimary = Color.White,
+                primary = Accent, background = Bg, surface = Surface1, onPrimary = Color.White, onBackground = Color(0xFFF2F2F7), onSurface = Color(0xFFF2F2F7),
                 surfaceContainerHigh = Surface1, secondaryContainer = Surface2)) {
                 Surface(Modifier.fillMaxSize(), color = Bg) { App(vm) }
             }

@@ -34,12 +34,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val AccentBrush = Brush.horizontalGradient(listOf(Color(0xFF8B5CF6), Color(0xFFD946EF)))
+val AccentBrush = Brush.horizontalGradient(listOf(Color(0xFF7C5CFF), Color(0xFF7C5CFF)))
+
+/** Paneles para explorar contenido: ocupan más pantalla. Los de edición dejan ver el video y el cursor. */
+private val BROWSE = setOf("Medios", "Audio", "Stickers", "Efectos", "Capas", "Subtítulos")
 
 private fun time(ms: Long) = "%02d:%02d.%d".format(ms / 60000, ms / 1000 % 60, ms / 100 % 10)
 
@@ -63,39 +67,38 @@ fun Editor(vm: EditorViewModel) {
         onDispose { view.keepScreenOn = false }
     }
 
-    val open = vm.panel
     val picker = rememberPickers(vm)
 
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        if (!full) TopBar(vm)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            Preview(vm, Modifier.fillMaxSize().padding(horizontal = 12.dp), onAdd = picker.media)
-            if (vm.draft == null) Column(Modifier.align(Alignment.BottomEnd).padding(end = 4.dp)) {
-                FloatButton(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Pantalla completa", false) { full = !full }
-                FloatButton(Icons.Rounded.GridOn, "Guías", vm.guides) { vm.guides = !vm.guides }
+    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Column(Modifier.fillMaxSize()) {
+            if (!full) TopBar(vm)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Preview(vm, Modifier.fillMaxSize().padding(6.dp), onAdd = picker.media)
+                if (vm.draft == null) Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 4.dp)) {
+                    FloatButton(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Pantalla completa", false) { full = !full }
+                    FloatButton(Icons.Rounded.GridOn, "Guías", vm.guides) { vm.guides = !vm.guides }
+                }
             }
-        }
-        if (vm.draft != null) {
-            DrawingBar(vm)
-        } else {
-            Transport(vm)
-            ProgressBar(vm, Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(22.dp).testTag("progreso"))
-            if (vm.recording) Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.Center) {
-                Pill("■  Detener grabación", onClick = vm::stopRecording)
-            } else if (!full) {
-                // Con un panel abierto la línea se achica para no quitarle lugar al video.
-                Box {
-                    Timeline(vm, Modifier.fillMaxWidth().height(if (open == null) 190.dp else 100.dp))
-                    if (open == null && vm.selected == null && vm.multi == null) {
+            if (vm.draft != null) {
+                DrawingBar(vm)
+            } else {
+                Transport(vm)
+                if (vm.recording) Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.Center) {
+                    Pill("■  Detener grabación", onClick = vm::stopRecording)
+                } else if (!full) {
+                    Box {
+                        Timeline(vm, Modifier.fillMaxWidth().height(218.dp))
                         Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(44.dp).clip(RoundedCornerShape(14.dp))
-                            .background(AccentBrush).clickable(onClick = picker.media), Alignment.Center) {
+                            .background(Accent).clickable { vm.panel = "Medios" }, Alignment.Center) {
                             Icon(Icons.Rounded.Add, "Añadir", tint = Color.White)
                         }
                     }
+                    // El panel tapa la barra: no se compone para que no reciba toques por debajo.
+                    if (vm.panel == null) Dock(vm) else Spacer(Modifier.height(68.dp))
                 }
-                Dock(vm, picker)
             }
         }
+        if (vm.draft == null && !vm.recording && !full) Sheet(vm, picker, Modifier.align(Alignment.BottomCenter))
     }
 
     vm.exporting?.let { progress ->
@@ -129,33 +132,18 @@ private fun Busy(title: String, progress: Float?, onCancel: () -> Unit) {
 
 @Composable
 private fun TopBar(vm: EditorViewModel) {
-    val info = vm.info ?: return
-    var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(4.dp, 4.dp, 10.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (vm.info == null) return
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
         SmallButton(Icons.Rounded.Home, "Volver al inicio", onClick = vm::close)
         SmallButton(Icons.AutoMirrored.Rounded.Undo, "Deshacer", vm.canUndo, onClick = vm::undo)
         SmallButton(Icons.AutoMirrored.Rounded.Redo, "Rehacer", vm.canRedo, onClick = vm::redo)
-        Box(Modifier.weight(1f)) {
-            Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable { menu = true }.padding(horizontal = 4.dp)) {
-                Text(info.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${if (info.hd) "1080p" else "720p"} · ${spent(info.workMs)}",
-                    color = Muted, fontSize = 11.sp)
-            }
-            DropdownMenu(menu, { menu = false }) {
-                Ratio.entries.forEach { r ->
-                    DropdownMenuItem({ Text("Formato ${r.label}") }, { menu = false; vm.setRatio(r) })
-                }
-                HorizontalDivider()
-                DropdownMenuItem({ Text(if (vm.guides) "Ocultar guías" else "Mostrar guías") }, { menu = false; vm.guides = !vm.guides })
-                DropdownMenuItem({ Text("Guardar cuadro como foto") }, { menu = false; vm.saveFrame() })
-                DropdownMenuItem({ Text("Exportar en 720p") }, { menu = false; vm.setQuality(false) })
-                DropdownMenuItem({ Text("Exportar en 1080p") }, { menu = false; vm.setQuality(true) })
-            }
-        }
+        Spacer(Modifier.weight(1f))
         Text("${vm.project.ratio.label} ▾", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50)).background(Surface2)
-                .clickable { menu = true }.padding(horizontal = 10.dp, vertical = 8.dp))
-        Pill("Exportar", enabled = vm.project.clips.isNotEmpty(), onClick = vm::export)
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(Surface2)
+                .clickable { vm.panel = "Formato" }.padding(horizontal = 12.dp, vertical = 8.dp))
+        Spacer(Modifier.width(6.dp))
+        Pill("Exportar", enabled = vm.project.clips.isNotEmpty()) { vm.panel = "Exportar" }
     }
 }
 
@@ -171,34 +159,24 @@ fun Pill(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, 
 
 @Composable
 private fun Transport(vm: EditorViewModel) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("${time(vm.playhead)} / ${time(vm.project.durationMs)}", color = Muted, fontSize = 12.sp,
-            modifier = Modifier.weight(1f).testTag("tiempo"))
-        IconButton(onClick = vm::togglePlay) {
-            Icon(if (vm.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Reproducir",
-                Modifier.size(30.dp))
+    ProgressBar(vm, Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(14.dp).testTag("progreso"))
+    Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).testTag("tiempo").semantics(mergeDescendants = true) {}) {
+            Text("${time(vm.playhead)} / ${time(vm.project.durationMs)}", color = Muted, fontSize = 12.sp, maxLines = 1)
         }
+        SmallButton(if (vm.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Reproducir", onClick = vm::togglePlay)
         Row(Modifier.weight(1f), Arrangement.End) {
             SmallButton(Icons.Rounded.Diamond, "Keyframe", vm.selectedLayer != null, onClick = vm::toggleKey)
-            SmallButton(Icons.Rounded.AlignHorizontalCenter, "Imán", tint = if (vm.magnet) Accent else null) { vm.magnet = !vm.magnet }
-            SmallButton(Icons.Rounded.Checklist, "Seleccionar varias", vm.project.layers.isNotEmpty(),
-                if (vm.multi != null) Accent else null) { if (vm.multi == null) vm.startMulti() else vm.endMulti() }
+            SmallButton(Icons.Rounded.AlignHorizontalCenter, "Imán", on = vm.magnet) { vm.magnet = !vm.magnet }
+            SmallButton(Icons.Rounded.Checklist, "Seleccionar varias", vm.project.layers.isNotEmpty(), vm.multi != null) {
+                if (vm.multi == null) vm.startMulti() else vm.endMulti()
+            }
             SmallButton(Icons.Rounded.Layers, "Ver capas") { vm.panel = if (vm.panel == "Capas") null else "Capas" }
         }
     }
 }
 
-@Composable
-private fun SmallButton(
-    icon: ImageVector, label: String, enabled: Boolean = true, tint: Color? = null, onClick: () -> Unit,
-) {
-    IconButton(onClick, Modifier.size(36.dp), enabled = enabled) {
-        Icon(icon, label, Modifier.size(21.dp),
-            tint = tint ?: LocalContentColor.current)
-    }
-}
-
-/** Barra de progreso propia: salta donde se toca y sigue al dedo. */
+/** Barra de progreso fina: salta donde se toca y sigue al dedo. */
 @Composable
 private fun ProgressBar(vm: EditorViewModel, modifier: Modifier) {
     Canvas(modifier.pointerInput(Unit) {
@@ -213,54 +191,87 @@ private fun ProgressBar(vm: EditorViewModel, modifier: Modifier) {
         val total = vm.project.durationMs
         val x = if (total > 0) size.width * vm.playhead / total else 0f
         val y = size.height / 2
-        drawLine(Surface2, Offset(0f, y), Offset(size.width, y), 4.dp.toPx(), StrokeCap.Round)
-        drawLine(Accent, Offset(0f, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
-        drawCircle(Color.White, 7.dp.toPx(), Offset(x, y))
+        drawLine(Surface3, Offset(0f, y), Offset(size.width, y), 3.dp.toPx(), StrokeCap.Round)
+        drawLine(Accent, Offset(0f, y), Offset(x, y), 3.dp.toPx(), StrokeCap.Round)
+        drawCircle(Color.White, 5.dp.toPx(), Offset(x, y))
     }
 }
 
-/** Parte de abajo: las herramientas de lo que está elegido, o el panel de la que se abrió. */
 @Composable
-private fun Dock(vm: EditorViewModel, picker: Pickers) {
-    var writing by remember { mutableStateOf(false) }
-    var tall by remember(vm.panel) { mutableStateOf(false) }
+private fun SmallButton(
+    icon: ImageVector, label: String, enabled: Boolean = true, on: Boolean = false, onClick: () -> Unit,
+) {
+    Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(if (on) Surface3 else Color.Transparent)
+        .clickable(enabled = enabled, onClick = onClick), Alignment.Center) {
+        Icon(icon, label, Modifier.size(21.dp),
+            tint = if (!enabled) Surface3 else if (on) Accent2 else LocalContentColor.current)
+    }
+}
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(Surface1)) {
-        val title = vm.panel
-        if (title != null) {
-            // Tocar la barrita agranda el panel.
-            Box(Modifier.fillMaxWidth().height(16.dp).clickable { tall = !tall }.testTag("agrandar"), Alignment.Center) {
-                Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(Surface2))
+/** Barra inferior plana: cambia según lo que esté elegido. */
+@Composable
+private fun Dock(vm: EditorViewModel) {
+    var writing by remember { mutableStateOf(false) }
+    val scroll = key(vm.selected, vm.multi != null) { rememberScrollState() }
+
+    Column(Modifier.fillMaxWidth().background(Surface1)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Surface3))
+        Row(Modifier.fillMaxWidth().height(67.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (vm.selected != null) Box(Modifier.width(48.dp).fillMaxHeight().background(Surface2)
+                .clickable { vm.select(null) }, Alignment.Center) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Deseleccionar", Modifier.size(21.dp))
             }
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                IconButton(onClick = { vm.panel = null }) { Icon(Icons.Rounded.Check, "Listo", tint = Accent) }
-            }
-            key(title) {
-                Column(Modifier.fillMaxWidth().height(if (tall) 330.dp else 184.dp).verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-                    PanelContent(vm, title, picker, onWrite = { writing = true }) { vm.panel = null }
-                }
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (vm.selected != null) IconButton(onClick = { vm.select(null) }, Modifier.size(40.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Deseleccionar")
-                }
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                    toolsFor(vm).forEach { tool ->
-                        ToolButton(tool.icon, tool.label) {
-                            when (tool.label) {
-                                "Medios" -> picker.media()
-                                "Texto" -> writing = true
-                                "Dividir" -> vm.split()
-                                "Duplicar" -> vm.duplicate()
-                                "Borrar" -> vm.delete()
-                                else -> vm.panel = tool.label
-                            }
+            Row(Modifier.weight(1f).horizontalScroll(scroll)) {
+                toolsFor(vm).forEach { tool ->
+                    Column(Modifier.width(66.dp).fillMaxHeight().clickable {
+                        when (tool.label) {
+                            "Texto" -> writing = true
+                            "Dividir" -> vm.split()
+                            "Duplicar" -> vm.duplicate()
+                            "Borrar" -> vm.delete()
+                            "Agrupar" -> if (vm.multi == null) vm.startMulti() else vm.panel = "Agrupar"
+                            // Estas actúan sobre el clip que está bajo el cursor.
+                            "Filtros", "Transición", "Ajustes" -> vm.openOnClip(tool.label)
+                            else -> vm.panel = tool.label
                         }
+                    }, Arrangement.Center, Alignment.CenterHorizontally) {
+                        Icon(tool.icon, null, Modifier.size(22.dp), tint = Muted)
+                        Spacer(Modifier.height(4.dp))
+                        Text(tool.label, fontSize = 11.sp, color = Muted, maxLines = 1)
                     }
                 }
+            }
+        }
+    }
+
+    if (writing) TextDialog("Texto nuevo", "", { writing = false }) { vm.addText(it); writing = false }
+}
+
+/** Panel que sube desde abajo, con pestañas y contenido. */
+@Composable
+private fun Sheet(vm: EditorViewModel, picker: Pickers, modifier: Modifier) {
+    val title = vm.panel ?: return
+    var tall by remember(title) { mutableStateOf(false) }
+    var writing by remember { mutableStateOf(false) }
+    val size = when {
+        tall -> Modifier.fillMaxHeight(0.92f)
+        title in BROWSE -> Modifier.fillMaxHeight(0.56f)
+        else -> Modifier.height(286.dp)
+    }
+    Column(modifier.fillMaxWidth().then(size).clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+        .background(Surface1).pointerInput(Unit) { detectTapGestures { } }) {
+        // Tocar la barrita agranda el panel.
+        Box(Modifier.fillMaxWidth().height(18.dp).clickable { tall = !tall }.testTag("agrandar"), Alignment.Center) {
+            Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(Surface3))
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            SmallButton(Icons.Rounded.Check, "Listo") { vm.panel = null }
+        }
+        key(title) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp)) {
+                PanelContent(vm, title, picker, onWrite = { writing = true }) { vm.panel = null }
             }
         }
     }
@@ -271,49 +282,53 @@ private fun Dock(vm: EditorViewModel, picker: Pickers) {
 private class ToolItem(val label: String, val icon: ImageVector)
 
 private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
-    val animate = ToolItem("Animar", Icons.Rounded.Animation)
-    val style = ToolItem("Estilo", Icons.Rounded.Palette)
-    val adjust = ToolItem("Ajustar", Icons.Rounded.Tune)
-    val keys = ToolItem("Keyframes", Icons.Rounded.Diamond)
-    val effects = ToolItem("Efectos", Icons.Rounded.AutoFixHigh)
-    val split = ToolItem("Dividir", Icons.Rounded.ContentCut)
-    val copy = ToolItem("Duplicar", Icons.Rounded.ContentCopy)
-    val delete = ToolItem("Borrar", Icons.Rounded.Delete)
-    val more = ToolItem("Más", Icons.Rounded.MoreHoriz)
-    val common = listOf(split, copy, delete, more)
+    fun item(label: String, icon: ImageVector) = ToolItem(label, icon)
+    val split = item("Dividir", Icons.Rounded.ContentCut)
+    val anim = item("Animación", Icons.Rounded.Animation)
+    val curves = item("Curvas", Icons.Rounded.Timeline)
+    val transform = item("Transformar", Icons.Rounded.Crop)
+    val style = item("Estilo", Icons.Rounded.Palette)
+    val copy = item("Duplicar", Icons.Rounded.ContentCopy)
+    val group = item("Agrupar", Icons.Rounded.Layers)
+    val delete = item("Borrar", Icons.Rounded.Delete)
+    val more = item("Más", Icons.Rounded.MoreHoriz)
+    val effects = item("Efectos", Icons.Rounded.AutoFixHigh)
+    val volume = item("Volumen", Icons.Rounded.VolumeUp)
     val layer = vm.selectedLayer
     val clip = vm.selectedClip
+    val end = listOf(copy, group, more, delete)
     return when {
-        vm.multi != null -> listOf(animate, style, adjust, ToolItem("Unir", Icons.Rounded.Layers), more)
-        clip != null -> listOfNotNull(
-            if (clip.isImage) null else ToolItem("Velocidad", Icons.Rounded.Speed),
-            ToolItem("Color", Icons.Rounded.AutoAwesome),
-            ToolItem("Movimiento", Icons.Rounded.ZoomIn),
-            ToolItem("Transición", Icons.Rounded.Compare), effects) + common
-        layer?.kind == Kind.AUDIO -> listOf(ToolItem("Volumen", Icons.Rounded.VolumeUp),
-            ToolItem("Fundido", Icons.Rounded.GraphicEq)) + common
-        layer?.kind == Kind.FX -> listOf(ToolItem("Intensidad", Icons.Rounded.Tune)) + common
-        layer?.kind == Kind.SUBS -> listOf(ToolItem("Plantilla", Icons.Rounded.AutoAwesome),
-            ToolItem("Palabras", Icons.Rounded.Edit), adjust, keys) + common
-        layer != null -> listOf(style, animate, adjust, keys) + common
-        else -> listOf(ToolItem("Medios", Icons.Rounded.AddPhotoAlternate), ToolItem("Texto", Icons.Rounded.TextFields),
-            ToolItem("Subtítulos", Icons.Rounded.Subtitles), ToolItem("Elementos", Icons.Rounded.Category),
-            ToolItem("Audio", Icons.Rounded.MusicNote), effects, ToolItem("Capas", Icons.Rounded.Layers),
-            ToolItem("Fondos", Icons.Rounded.Wallpaper))
+        vm.multi != null -> listOf(anim, style, transform, group, more)
+        clip != null -> listOfNotNull(split,
+            if (clip.isImage) null else item("Velocidad", Icons.Rounded.Speed),
+            if (clip.isImage) null else volume,
+            anim, transform, effects, item("Filtros", Icons.Rounded.FilterVintage), item("Ajustes", Icons.Rounded.Tune),
+            item("Transición", Icons.Rounded.Compare), copy, more, delete)
+        layer?.kind == Kind.AUDIO -> listOf(split, volume, item("Fundido", Icons.Rounded.GraphicEq), copy, more, delete)
+        layer?.kind == Kind.FX -> listOf(split, item("Intensidad", Icons.Rounded.Tune), copy, more, delete)
+        layer?.kind == Kind.SUBS -> listOf(item("Plantilla", Icons.Rounded.AutoAwesome),
+            item("Palabras", Icons.Rounded.Edit), transform, curves, split) + end
+        layer != null -> listOf(style, anim, transform, curves, split) + end
+        else -> listOf(item("Medios", Icons.Rounded.Image), item("Audio", Icons.Rounded.MusicNote),
+            item("Texto", Icons.Rounded.TextFields), item("Stickers", Icons.Rounded.StarOutline), effects,
+            item("Filtros", Icons.Rounded.FilterVintage), item("Transición", Icons.Rounded.Compare),
+            item("Ajustes", Icons.Rounded.Tune), item("Subtítulos", Icons.Rounded.Subtitles),
+            item("Capas", Icons.Rounded.Layers), item("Vectores", Icons.Rounded.Draw))
     }
 }
 
+/** Botón con icono redondo, para las cuadrículas de acciones. */
 @Composable
 fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(
-        Modifier.width(68.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        Modifier.width(72.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(38.dp).clip(CircleShape).background(Surface2), Alignment.Center) {
-            Icon(icon, null, Modifier.size(20.dp))
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(Surface2), Alignment.Center) {
+            Icon(icon, null, Modifier.size(22.dp))
         }
         Spacer(Modifier.height(4.dp))
-        Text(label, fontSize = 11.sp, color = Muted, maxLines = 1)
+        Text(label, fontSize = 11.sp, maxLines = 1)
     }
 }
 
@@ -415,7 +430,7 @@ fun ThinSlider(
         val pad = 8.dp.toPx()
         val x = pad + (size.width - pad * 2) * ((value - range.start) / span).coerceIn(0f, 1f)
         val y = size.height / 2
-        drawLine(Surface2, Offset(pad, y), Offset(size.width - pad, y), 3.dp.toPx(), StrokeCap.Round)
+        drawLine(Surface3, Offset(pad, y), Offset(size.width - pad, y), 3.dp.toPx(), StrokeCap.Round)
         drawLine(Accent, Offset(pad, y), Offset(x, y), 3.dp.toPx(), StrokeCap.Round)
         drawCircle(Color.White, 7.dp.toPx(), Offset(x, y))
     }

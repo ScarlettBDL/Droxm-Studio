@@ -20,6 +20,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -53,9 +55,10 @@ private fun <T> Chips(
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { option ->
             val on = option == selected
-            Text(label(option), fontSize = 12.sp, color = if (on) Color.White else Muted,
+            Text(label(option), fontSize = 12.sp, color = if (on) Color.Black else Muted,
+                fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier.clip(RoundedCornerShape(50))
-                    .background(if (on) Accent else Surface2)
+                    .background(if (on) Color(0xFFF2F2F7) else Surface2)
                     .clickable { onPick(option) }
                     .padding(horizontal = 12.dp, vertical = 6.dp))
         }
@@ -79,19 +82,59 @@ private fun Setting(
             modifier = Modifier.weight(1f).testTag(label),
             onFinished = { dragging = false },
         )
+        val shown = if (range.endInclusive <= 1.6f) "%d".format((value * 100).toInt()) else "%.1f".format(value)
+        Text(shown, fontSize = 11.sp, color = Muted, textAlign = TextAlign.End, modifier = Modifier.width(38.dp))
     }
 }
 
 private class Action(val label: String, val icon: ImageVector, val run: () -> Unit)
 
-/** Acciones en cuadrícula de cuatro. */
+/** Miniatura cuadrada con degradado y nombre, en cuadrícula de cuatro. */
 @Composable
-private fun Actions(actions: List<Action>) {
-    actions.chunked(4).forEach { row ->
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-            row.forEach { ToolButton(it.icon, it.label, it.run) }
-            repeat(4 - row.size) { Spacer(Modifier.width(72.dp)) }
+private fun <T> Cards(options: List<T>, selected: T?, label: (T) -> String, icon: (T) -> ImageVector, onPick: (T) -> Unit) {
+    options.withIndex().chunked(4).forEach { row ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), Arrangement.spacedBy(10.dp)) {
+            row.forEach { (i, option) ->
+                Column(Modifier.weight(1f).clickable { onPick(option) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    val hue = i * 47f % 360
+                    val shape = RoundedCornerShape(12.dp)
+                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape)
+                        .background(Brush.linearGradient(listOf(Color.hsl(hue, 0.65f, 0.45f), Color.hsl((hue + 70) % 360, 0.6f, 0.22f))))
+                        .then(if (option == selected) Modifier.border(2.dp, Accent2, shape) else Modifier),
+                        Alignment.Center) { Icon(icon(option), null, tint = Color.White) }
+                    Spacer(Modifier.height(4.dp))
+                    Text(label(option), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
         }
+    }
+}
+
+@Composable
+private fun Actions(actions: List<Action>) = Cards(actions, null, { it.label }, { it.icon }) { it.run() }
+
+/** Fila de lista con miniatura y botón violeta para añadir. */
+@Composable
+private fun Item(title: String, detail: String, icon: ImageVector, onAdd: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(Surface2)
+        .clickable(onClick = onAdd).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Surface3), Alignment.Center) { Icon(icon, null) }
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(title, fontSize = 13.sp)
+            Text(detail, fontSize = 11.sp, color = Muted)
+        }
+        Box(Modifier.size(30.dp).clip(CircleShape).background(Accent), Alignment.Center) {
+            Icon(Icons.Rounded.Add, "Añadir a la pista", Modifier.size(18.dp), tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun Big(label: String, main: Boolean = true, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp))
+        .background(if (main) Accent else Surface2).clickable(onClick = onClick).padding(vertical = 12.dp), Alignment.Center) {
+        Text(label, fontWeight = FontWeight.Bold, color = Color.White)
     }
 }
 
@@ -100,21 +143,35 @@ fun PanelContent(
     vm: EditorViewModel, title: String, picker: Pickers, onWrite: () -> Unit, onClose: () -> Unit,
 ) {
     when (title) {
-        "Elementos" -> {
-          Actions(listOf(
-            Action("Imagen", Icons.Rounded.Image) { onClose(); picker.image() },
+        "Medios" -> MediaPanel(vm, picker, onClose)
+        "Stickers" -> {
+            var tab by remember { mutableStateOf("Formas") }
+            Chips(listOf("Formas", "Emojis", "Míos"), tab, { it }) { tab = it }
+            when (tab) {
+                "Emojis" -> Chips(listOf("😀", "😂", "😍", "😎", "🔥", "✨", "❤️", "👍", "🎉", "💯", "👀", "💥"), null, { it }) { e ->
+                    onClose(); vm.addText(e)
+                }
+                "Míos" -> Big("Importar imagen") { onClose(); picker.image() }
+                else -> Actions(listOf(
+                    Action("Cuadrado", Icons.Rounded.CropSquare) { onClose(); vm.addShape(Kind.RECT) },
+                    Action("Círculo", Icons.Rounded.RadioButtonUnchecked) { onClose(); vm.addShape(Kind.CIRCLE) },
+                    Action("Triángulo", Icons.Rounded.ChangeHistory) { onClose(); vm.addShape(Kind.TRIANGLE) },
+                    Action("Estrella", Icons.Rounded.StarOutline) { onClose(); vm.addShape(Kind.STAR) },
+                    Action("Corazón", Icons.Rounded.FavoriteBorder) { onClose(); vm.addShape(Kind.HEART) },
+                    Action("Flecha", Icons.AutoMirrored.Rounded.ArrowForward) { onClose(); vm.addShape(Kind.ARROW) },
+                ))
+            }
+        }
+        "Vectores" -> Actions(listOf(
             Action("Lápiz", Icons.Rounded.Draw) { onClose(); vm.startDrawing(true) },
             Action("Puntos", Icons.Rounded.Polyline) { onClose(); vm.startDrawing(false) },
-            Action("Cuadrado", Icons.Rounded.CropSquare) { onClose(); vm.addShape(Kind.RECT) },
-            Action("Círculo", Icons.Rounded.RadioButtonUnchecked) { onClose(); vm.addShape(Kind.CIRCLE) },
-            Action("Triángulo", Icons.Rounded.ChangeHistory) { onClose(); vm.addShape(Kind.TRIANGLE) },
-            Action("Estrella", Icons.Rounded.StarOutline) { onClose(); vm.addShape(Kind.STAR) },
-            Action("Corazón", Icons.Rounded.FavoriteBorder) { onClose(); vm.addShape(Kind.HEART) },
-            Action("Flecha", Icons.AutoMirrored.Rounded.ArrowForward) { onClose(); vm.addShape(Kind.ARROW) },
-          ))
-          Chips(listOf("😀", "😂", "😍", "😎", "🔥", "✨", "❤️", "👍", "🎉", "💯", "👀", "💥"), null, { it }) { e ->
-            onClose(); vm.addText(e)
-          }
+        ))
+        "Formato" -> Ratio.entries.forEach { r -> Big(r.label, r == vm.project.ratio) { vm.setRatio(r); onClose() } }
+        "Exportar" -> {
+            val hd = vm.info?.hd ?: true
+            Chips(listOf(false, true), hd, { if (it) "1080p" else "720p" }) { vm.setQuality(it) }
+            Big("Exportar video") { onClose(); vm.export() }
+            Big("Guardar fotograma", false) { onClose(); vm.saveFrame() }
         }
         "Audio" -> AudioPanel(vm, picker, onClose)
         "Efectos" -> EffectsPanel(vm)
@@ -135,37 +192,46 @@ fun PanelContent(
         "Plantilla" -> vm.selectedLayer?.let { SubtitleStyle(vm, it) }
         "Palabras" -> vm.selectedLayer?.let { WordEditor(vm, it) }
         "Estilo" -> Style(vm)
-        "Animar" -> Animations(vm)
-        "Ajustar" -> Adjust(vm)
-        "Keyframes" -> vm.selectedLayer?.let { Keyframes(vm, it) }
-        "Volumen" -> vm.selectedLayer?.let { l ->
-            Setting(vm, "Volumen", l.volume, 0f..1f) { v -> vm.editLayer { it.copy(volume = v) } }
+        "Curvas" -> vm.selectedLayer?.let { Keyframes(vm, it) }
+        "Volumen" -> {
+            vm.selectedLayer?.let { l -> Setting(vm, "Volumen", l.volume, 0f..1f) { v -> vm.editLayer { it.copy(volume = v) } } }
+            vm.selectedClip?.let { c -> Setting(vm, "Volumen", c.volume, 0f..1f) { v -> vm.editClip { it.copy(volume = v) } } }
         }
         "Fundido" -> vm.selectedLayer?.let { l ->
             Setting(vm, "Al empezar", l.fadeInMs / 1000f, 0f..5f) { v -> vm.editLayer { it.copy(fadeInMs = (v * 1000).toLong()) } }
             Setting(vm, "Al terminar", l.fadeOutMs / 1000f, 0f..5f) { v -> vm.editLayer { it.copy(fadeOutMs = (v * 1000).toLong()) } }
         }
-        "Movimiento" -> vm.selectedClip?.let { c ->
-            Chips(Motion.entries, c.motion, { it.label }) { m -> vm.snapshot(); vm.editClip { it.copy(motion = m) } }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        "Animación" -> {
+            val c = vm.selectedClip
+            if (c == null) Animations(vm)
+            else Cards(Motion.entries, c.motion, { it.label }, { Icons.Rounded.Animation }) { m ->
+                vm.snapshot(); vm.editClip { it.copy(motion = m) }
+            }
+        }
+        "Transformar" -> {
+            val c = vm.selectedClip
+            if (c == null) Adjust(vm)
+            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Girar 90°") { vm.snapshot(); vm.editClip { it.copy(turn = (it.turn + 1) % 4) } }
                 Pill(if (c.mirror) "Espejo ✓" else "Espejo") { vm.snapshot(); vm.editClip { it.copy(mirror = !it.mirror) } }
             }
         }
         "Velocidad" -> vm.selectedClip?.let { c ->
             Chips(listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f), c.speed, { "${it}x".replace(".0x", "x") }, onPick = vm::setSpeed)
-            Setting(vm, "Volumen", c.volume, 0f..1f) { v -> vm.editClip { it.copy(volume = v) } }
         }
-        "Color" -> vm.selectedClip?.let { ClipColor(vm, it) }
+        "Filtros" -> vm.selectedClip?.let { ClipFilters(vm, it) }
+        "Ajustes" -> vm.selectedClip?.let { ClipAdjust(vm, it) }
         "Transición" -> vm.selectedClip?.let { c ->
             Label("Al entrar a este clip")
-            Chips(Transition.entries, c.transition, { it.label }) { t -> vm.snapshot(); vm.editClip { it.copy(transition = t) } }
+            Cards(Transition.entries, c.transition, { it.label }, { Icons.Rounded.Compare }) { t ->
+                vm.snapshot(); vm.editClip { it.copy(transition = t) }
+            }
             TextButton(onClick = vm::transitionToAll) { Text("Aplicar a todos los cortes") }
             if (c.isImage) Setting(vm, "Duración", c.durMs / 1000f, 0.5f..15f) { v ->
                 vm.editClip { it.copy(durMs = (v * 1000).toLong()) }
             }
         }
-        "Unir" -> {
+        "Agrupar" -> {
             Text("Las capas unidas se mueven, animan y duran como una sola.", fontSize = 12.sp, color = Muted)
             Spacer(Modifier.height(10.dp))
             Pill("Unir ${vm.targets.size} capas", enabled = vm.targets.size > 1) { vm.group() }
@@ -175,17 +241,24 @@ fun PanelContent(
 }
 
 @Composable
-private fun ClipColor(vm: EditorViewModel, c: Clip) {
-    Chips(Filter.entries, c.filter, { it.label }) { f -> vm.snapshot(); vm.editClip { it.copy(filter = f) } }
+private fun ClipFilters(vm: EditorViewModel, c: Clip) {
+    Cards(Filter.entries, c.filter, { it.label }, { Icons.Rounded.FilterVintage }) { f ->
+        vm.snapshot(); vm.editClip { it.copy(filter = f) }
+    }
     if (c.filter != Filter.NONE) Setting(vm, "Intensidad", c.filterAmount, 0f..1f) { v -> vm.editClip { it.copy(filterAmount = v) } }
-    Setting(vm, "Exposición", c.exposure, -1f..1f) { v -> vm.editClip { it.copy(exposure = v) } }
-    Setting(vm, "Temperatura", c.temp, -1f..1f) { v -> vm.editClip { it.copy(temp = v) } }
-    Setting(vm, "Tinte", c.tint, -1f..1f) { v -> vm.editClip { it.copy(tint = v) } }
+    TextButton(onClick = vm::colorToAll) { Text("Aplicar a todos los clips") }
+}
+
+@Composable
+private fun ClipAdjust(vm: EditorViewModel, c: Clip) {
     Setting(vm, "Brillo", c.bright, -1f..1f) { v -> vm.editClip { it.copy(bright = v) } }
     Setting(vm, "Contraste", c.contrast, 0.5f..1.5f) { v -> vm.editClip { it.copy(contrast = v) } }
     Setting(vm, "Saturación", c.saturation, 0f..2f) { v -> vm.editClip { it.copy(saturation = v) } }
+    Setting(vm, "Exposición", c.exposure, -1f..1f) { v -> vm.editClip { it.copy(exposure = v) } }
+    Setting(vm, "Temperatura", c.temp, -1f..1f) { v -> vm.editClip { it.copy(temp = v) } }
+    Setting(vm, "Tinte", c.tint, -1f..1f) { v -> vm.editClip { it.copy(tint = v) } }
     Row {
-        TextButton(onClick = vm::colorToAll) { Text("Aplicar a todos los clips") }
+        TextButton(onClick = vm::colorToAll) { Text("Aplicar a todos") }
         TextButton(onClick = vm::resetColor) { Text("Restablecer") }
     }
 }
@@ -249,7 +322,7 @@ private fun Animations(vm: EditorViewModel) {
     val l = vm.targets.first()
     val anims = if (vm.targets.all { it.kind == Kind.TEXT }) Anim.entries else Anim.entries - Anim.TYPE
     Label("Entrada")
-    Chips(anims, l.animIn, { it.label }) { a -> vm.setAnim(a, true) }
+    Cards(anims, l.animIn, { it.label }, { Icons.Rounded.Animation }) { a -> vm.setAnim(a, true) }
     Label("Salida")
     Chips(anims, l.animOut, { it.label }) { a -> vm.setAnim(a, false) }
     TextButton(onClick = vm::playLayer) { Text("Ver completa") }
@@ -419,7 +492,7 @@ private fun NewSubtitles(vm: EditorViewModel, onClose: () -> Unit) {
 
 @Composable
 private fun SubtitleStyle(vm: EditorViewModel, l: Layer) {
-    Chips(Template.entries, l.template, { it.label }) { t ->
+    Cards(Template.entries, l.template, { it.label }, { Icons.Rounded.Subtitles }) { t ->
         vm.apply { it.copy(template = t) }
         vm.playLayer()
     }
@@ -470,36 +543,45 @@ private fun WordEditor(vm: EditorViewModel, l: Layer) {
 
 @Composable
 private fun AudioPanel(vm: EditorViewModel, picker: Pickers, onClose: () -> Unit) {
-    var tab by remember { mutableStateOf("Archivo") }
-    Chips(listOf("Archivo", "Sonidos", "Voz"), tab, { it }) { tab = it }
-    Actions(when (tab) {
-        "Sonidos" -> Sound.entries.map { s -> Action(s.label, Icons.Rounded.GraphicEq) { onClose(); vm.addSound(s) } }
-        "Voz" -> listOf(Action("Grabar", Icons.Rounded.Mic, picker.record))
-        else -> listOf(
-            Action("Música", Icons.Rounded.LibraryMusic) { onClose(); picker.music() },
-            Action("De un video", Icons.Rounded.VideoFile) { onClose(); picker.videoAudio() },
-        )
-    })
+    var tab by remember { mutableStateOf("Música") }
+    Chips(listOf("Música", "Sonidos", "Grabar"), tab, { it }) { tab = it }
+    Spacer(Modifier.height(8.dp))
+    when (tab) {
+        "Sonidos" -> Sound.entries.forEach { s ->
+            Item(s.label, "%.1f s".format(s.seconds), Icons.Rounded.GraphicEq) { onClose(); vm.addSound(s) }
+        }
+        "Grabar" -> Big("● Grabar voz en off", onClick = picker.record)
+        else -> {
+            Item("Música de tu celular", "Elegí un archivo de audio", Icons.Rounded.LibraryMusic) { onClose(); picker.music() }
+            Item("Audio de un video", "Usa solo el sonido", Icons.Rounded.VideoFile) { onClose(); picker.videoAudio() }
+        }
+    }
+}
+
+@Composable
+private fun MediaPanel(vm: EditorViewModel, picker: Pickers, onClose: () -> Unit) {
+    var tab by remember { mutableStateOf("Galería") }
+    Chips(listOf("Galería", "Fondos", "Superponer"), tab, { it }) { tab = it }
+    Spacer(Modifier.height(8.dp))
+    when (tab) {
+        "Fondos" -> Actions(listOf(
+            "Negro" to (0xFF000000 to 0xFF000000), "Blanco" to (0xFFFFFFFF to 0xFFFFFFFF),
+            "Violeta" to (0xFF4C1D95 to 0xFFD946EF), "Atardecer" to (0xFF35266E to 0xFFE08A52),
+            "Océano" to (0xFF0F172A to 0xFF0E7490), "Croma" to (0xFF00B140 to 0xFF00B140),
+        ).map { (name, c) ->
+            Action(name, Icons.Rounded.Wallpaper) { onClose(); vm.addBackground(c.first.toInt(), c.second.toInt()) }
+        })
+        "Superponer" -> Big("Imagen sobre el video") { onClose(); picker.image() }
+        else -> Big("Abrir selector de fotos") { onClose(); picker.media() }
+    }
 }
 
 @Composable
 private fun EffectsPanel(vm: EditorViewModel) {
     var group by remember { mutableStateOf(VideoFx.SHAKE.group) }
     Chips(VideoFx.entries.map { it.group }.distinct(), group, { it }) { group = it }
-    VideoFx.entries.filter { it.group == group }.chunked(4).forEach { row ->
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(8.dp)) {
-            row.forEach { fx ->
-                Column(Modifier.weight(1f).clickable { vm.addFx(fx) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    val hue = fx.ordinal * 47f % 360
-                    Box(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(12.dp))
-                        .background(Brush.linearGradient(listOf(Color.hsl(hue, 0.6f, 0.45f), Color.hsl((hue + 70) % 360, 0.6f, 0.22f)))),
-                        Alignment.Center) { Icon(Icons.Rounded.AutoFixHigh, null, tint = Color.White) }
-                    Text(fx.label, fontSize = 11.sp, maxLines = 1)
-                }
-            }
-            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-        }
-    }
+    Spacer(Modifier.height(6.dp))
+    Cards(VideoFx.entries.filter { it.group == group }, null, { it.label }, { Icons.Rounded.AutoFixHigh }) { vm.addFx(it) }
 }
 
 /** La de arriba de la lista es la que se ve por encima. */

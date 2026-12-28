@@ -48,21 +48,20 @@ fun Home(vm: EditorViewModel) {
     var deleting by remember { mutableStateOf<Entry?>(null) }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
-        Text("Droxm Studio", fontWeight = FontWeight.Bold, fontSize = 28.sp, modifier = Modifier.padding(top = 20.dp))
+        Text("Droxm Studio", fontWeight = FontWeight.Bold, fontSize = 24.sp, modifier = Modifier.padding(top = 18.dp, bottom = 12.dp))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Accent)
+            .clickable { creating = true }.padding(vertical = 14.dp), Alignment.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Add, null, Modifier.size(18.dp), tint = Color.White)
+                Spacer(Modifier.width(6.dp))
+                Text("Nuevo proyecto", fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
         Text(
             if (vm.projects.isEmpty()) "Tu primer video empieza acá"
-            else "${vm.projects.size} ${if (vm.projects.size == 1) "proyecto" else "proyectos"} · ${spent(vm.projects.sumOf { it.info.workMs })} editando",
-            color = Muted, fontSize = 13.sp,
+            else "Tus proyectos · ${spent(vm.projects.sumOf { it.info.workMs })} editando",
+            fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp),
         )
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 16.dp).clip(RoundedCornerShape(22.dp))
-                .background(AccentBrush).clickable { creating = true }.padding(vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(Icons.Rounded.AddCircle, null, Modifier.size(34.dp), tint = Color.White)
-            Spacer(Modifier.height(6.dp))
-            Text("Nuevo proyecto", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-        }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(vm.projects, key = { it.info.id }) { entry ->
                 Card(vm, entry, onRename = { renaming = entry }, onDelete = { deleting = entry })
@@ -102,11 +101,11 @@ private fun Card(vm: EditorViewModel, e: Entry, onRename: () -> Unit, onDelete: 
         BitmapFactory.decodeFile(vm.thumbFile(e.info.id).path)?.asImageBitmap()
     }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface1)
-            .clickable { vm.open(e.info.id) }.padding(10.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface2)
+            .clickable { vm.open(e.info.id) }.padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)).background(Surface2), Alignment.Center) {
+        Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Surface3), Alignment.Center) {
             if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Icon(Icons.Rounded.Movie, null, tint = Muted)
         }

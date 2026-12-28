@@ -114,6 +114,8 @@ class UiTest {
             rule.onNodeWithText("Medios").assertIsDisplayed()
             shot("3-editor-vacio")
             rule.onNodeWithText("Medios").performClick()
+            shot("3b-panel-medios")
+            rule.onNodeWithText("Abrir selector de fotos").performClick()
             shot("4-selector")
             shell("input keyevent KEYCODE_BACK")
             Thread.sleep(1500)
@@ -164,13 +166,13 @@ class UiTest {
 
             // Elegir la capa y ajustarla: los deslizadores tienen que responder al arrastre.
             rule.onNodeWithText("Hola").performClick()
-            rule.onNodeWithText("Ajustar").performClick()
+            rule.onNodeWithText("Transformar").performScrollTo().performClick()
             rule.onNodeWithTag("Tamaño").performTouchInput { swipeRight(centerX, right * 0.9f, 500) }
             rule.waitForIdle()
             rule.onNodeWithContentDescription("Listo").performClick()
 
             // Ponerle una animación la tiene que mostrar.
-            rule.onNodeWithText("Animar").performClick()
+            rule.onNodeWithText("Animación").performScrollTo().performClick()
             rule.waitForIdle()
             shot("8-animaciones")
             rule.mainClock.autoAdvance = false
@@ -181,7 +183,7 @@ class UiTest {
             rule.onNodeWithContentDescription("Listo").performClick()
 
             // Keyframes: uno al inicio, otro más adelante con otro tamaño.
-            rule.onNodeWithText("Keyframes").performClick()
+            rule.onNodeWithText("Curvas").performScrollTo().performClick()
             for (x in listOf(0.01f, 0.2f, 0.4f)) {
                 rule.onNodeWithTag("progreso").performTouchInput { click(percentOffset(x, 0.5f)) }
                 rule.onNodeWithText("◆ Agregar").performClick()
@@ -227,7 +229,7 @@ class UiTest {
             rule.onNodeWithContentDescription("Seleccionar varias").performClick()
             rule.onNodeWithText("Uno").performClick()
             rule.onNodeWithText("Dos").performClick()
-            rule.onNodeWithText("Animar").performClick()
+            rule.onNodeWithText("Animación").performScrollTo().performClick()
             rule.waitForIdle()
             rule.mainClock.autoAdvance = false
             rule.onAllNodesWithText("Fundido").onFirst().performClick()
@@ -235,7 +237,7 @@ class UiTest {
             rule.mainClock.autoAdvance = true
             rule.onNodeWithContentDescription("Listo").performClick()
             shot("11-varias")
-            rule.onNodeWithText("Unir").performClick()
+            rule.onNodeWithText("Agrupar").performScrollTo().performClick()
             rule.onNodeWithText("Unir 2 capas").performClick()
             rule.onNodeWithText("Grupo (2)").assertExists()
             shot("12-grupo")
@@ -253,7 +255,7 @@ class UiTest {
 
         ActivityScenario.launch(MainActivity::class.java).use {
             rule.onNodeWithText("Capas").performClick()
-            rule.onNodeWithText("Elementos").performClick()
+            rule.onNodeWithText("Vectores").performScrollTo().performClick()
             rule.onNodeWithText("Lápiz").performClick()
             rule.onNodeWithTag("preview").performTouchInput { swipe(percentOffset(0.2f, 0.7f), percentOffset(0.8f, 0.8f), 500) }
             rule.waitForIdle()
@@ -266,7 +268,7 @@ class UiTest {
             rule.onNodeWithText("Dibujo").performClick()
             rule.onNodeWithText("Dibujo").assertExists()
             rule.onNodeWithTag("timeline").performTouchInput { click(percentOffset(0.05f, 0.98f)) }
-            rule.onNodeWithText("Subtítulos").performClick()
+            rule.onNodeWithText("Subtítulos").performScrollTo().performClick()
             rule.onNodeWithText("Escribir yo").performClick()
             rule.onNode(hasSetTextAction()).performTextInput("hola esto es una prueba")
             rule.onNodeWithText("Aceptar").performClick()
@@ -295,7 +297,7 @@ class UiTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             rule.onNodeWithText("Prueba FX").performClick()
             shot("15-editor-nuevo")
-            rule.onNodeWithText("Efectos").performClick()
+            rule.onNodeWithText("Efectos").performScrollTo().performClick()
             shot("16-panel-efectos")
             rule.mainClock.autoAdvance = false
             rule.onNodeWithText("Shake").performClick()
@@ -303,7 +305,7 @@ class UiTest {
             rule.mainClock.autoAdvance = true
             shot("17-con-efecto")
             rule.onNodeWithContentDescription("Deseleccionar").performClick()
-            rule.onNodeWithText("Audio").performClick()
+            rule.onNodeWithText("Audio").performScrollTo().performClick()
             rule.onNodeWithText("Sonidos").performClick()
             rule.onNodeWithText("Ding").performClick()
             rule.onNodeWithContentDescription("Ver capas").performClick()
