@@ -242,6 +242,7 @@ fun PanelContent(
             val colors = listOf(0 to "Nada", 0xFF00B140.toInt() to "Verde", 0xFF0047FF.toInt() to "Azul", 0xFFFF00FF.toInt() to "Magenta")
             Chips(colors, colors.find { it.first == l.chroma }, { it.second }) { (c, _) -> vm.apply { it.copy(chroma = c) } }
         }
+        "IA" -> McpPanel(vm)
         "Más" -> More(vm, onWrite, onClose)
     }
 }
@@ -620,6 +621,34 @@ private fun LayersPanel(vm: EditorViewModel) {
         }
     }
     TextButton(onClick = { vm.startMulti(); vm.selectAll() }) { Text("Agrupar varias") }
+}
+
+@Composable
+private fun McpPanel(vm: EditorViewModel) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    Text("Dejá que una IA con MCP edite tu proyecto. Funciona mientras la app está abierta.", fontSize = 12.sp, color = Muted)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Servidor para IA", Modifier.weight(1f))
+        Switch(vm.mcpOn, { vm.setMcp(it) }, Modifier.testTag("mcp"))
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Permitir desde otro equipo (Wi-Fi)", Modifier.weight(1f), fontSize = 13.sp)
+        Switch(vm.mcpLan, { vm.setMcp(vm.mcpOn, it) })
+    }
+    if (vm.mcpLan) Text("Usalo solo en una red de confianza: la conexión no va cifrada.", fontSize = 11.sp, color = Muted)
+    if (!vm.mcpOn) return
+    val host = if (vm.mcpLan) localAddresses().firstOrNull() ?: "127.0.0.1" else "127.0.0.1"
+    val url = "http://$host:8765/mcp"
+    Label("Dirección")
+    Text(url, fontSize = 13.sp)
+    Label("Clave")
+    Text(vm.mcpToken, fontSize = 12.sp)
+    Big("Copiar comando para Claude Code") {
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString(
+            "claude mcp add --transport http droxm $url --header \"Authorization: Bearer ${vm.mcpToken}\""))
+        vm.message = "Comando copiado"
+    }
+    Big("Cambiar la clave", false) { vm.renewMcpToken() }
 }
 
 private fun Layer.title() = when (kind) {

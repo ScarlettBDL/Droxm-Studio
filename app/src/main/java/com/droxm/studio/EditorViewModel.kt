@@ -250,6 +250,61 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { delay(50); playing = true }
     }
 
+    // --- IA (MCP): apagado al abrir la app; la clave queda guardada ---
+
+    private val prefs = app.getSharedPreferences("mcp", 0)
+    var mcpToken by mutableStateOf(prefs.getString("token", null) ?: newToken())
+        private set
+    private var server: McpServer? = null
+    var mcpOn by mutableStateOf(false)
+        private set
+    var mcpLan by mutableStateOf(false)
+        private set
+
+    private fun newToken(): String {
+        val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+        return bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString("token", it).apply() }
+    }
+
+    fun setMcp(on: Boolean, lan: Boolean = mcpLan) {
+        server?.stop()
+        server = null
+        mcpOn = false
+        mcpLan = lan
+        if (!on) return
+        runCatching {
+            server = McpServer(mcpToken, McpTools(this, java.io.File(getApplication<Application>().filesDir, "frames")), lan)
+            mcpOn = true
+        }.onFailure { message = "No se pudo abrir el servidor: ${it.message}" }
+    }
+
+    fun renewMcpToken() {
+        mcpToken = newToken()
+        if (mcpOn) setMcp(true)
+    }
+
+    /** Cambia el proyecto entero, con deshacer. */
+    fun replace(p: Project) = commit(p)
+
+    fun nextId() = newId()
+
+    /** El cuadro en [t] tal como sale: video o foto, más capas y transiciones. */
+    fun frame(p: Project, t: Long): Bitmap {
+        val i = p.clipIndexAt(t.coerceAtMost(p.durationMs - 1))
+        val c = p.clips[i]
+        val base = frameAt(c, t - p.clipStart(i)) ?: error("No se pudo leer el cuadro")
+        val out = Bitmap.createBitmap(p.ratio.w, p.ratio.h, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        canvas.drawColor(android.graphics.Color.BLACK)
+        val k = minOf(out.width / base.width.toFloat(), out.height / base.height.toFloat())
+        val w = base.width * k
+        val h = base.height * k
+        canvas.drawBitmap(base, null, android.graphics.RectF((out.width - w) / 2, (out.height - h) / 2,
+            (out.width + w) / 2, (out.height + h) / 2), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        renderer.draw(canvas, out.width.toFloat(), out.height.toFloat(), t, p)
+        return out
+    }
+
     /** Pone la animación y la reproduce para que se vea. */
     fun setAnim(anim: Anim, entry: Boolean) {
         val first = targets.minByOrNull { it.startMs } ?: return
@@ -781,23 +836,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Guarda en la galería, como foto, lo que se ve en el cursor. */
     fun saveFrame() {
         val i = project.clipIndexAt(playhead)
-        val c = project.clips.getOrNull(i) ?: run { message = "No hay nada que guardar"; return }
-        val at = playhead - project.clipStart(i)
+        if (project.clips.getOrNull(i) == null) { message = "No hay nada que guardar"; return }
         val t = playhead
         val p = project
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    val base = frameAt(c, at)!!
-                    val out = Bitmap.createBitmap(p.ratio.w, p.ratio.h, Bitmap.Config.ARGB_8888)
-                    val canvas = android.graphics.Canvas(out)
-                    canvas.drawColor(android.graphics.Color.BLACK)
-                    val k = minOf(out.width / base.width.toFloat(), out.height / base.height.toFloat())
-                    val w = base.width * k
-                    val h = base.height * k
-                    canvas.drawBitmap(base, null, android.graphics.RectF((out.width - w) / 2, (out.height - h) / 2,
-                        (out.width + w) / 2, (out.height + h) / 2), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-                    renderer.draw(canvas, out.width.toFloat(), out.height.toFloat(), t, p)
+                    val out = frame(p, t)
                     val resolver = getApplication<Application>().contentResolver
                     val values = android.content.ContentValues().apply {
                         put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "Droxm_${System.currentTimeMillis()}.png")
@@ -1099,6 +1144,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        server?.stop()
         stopRecording()
         cancelWork()
         flush()

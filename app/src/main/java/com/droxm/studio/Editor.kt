@@ -315,7 +315,8 @@ private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
             item("Texto", Icons.Rounded.TextFields), item("Stickers", Icons.Rounded.StarOutline), effects,
             item("Filtros", Icons.Rounded.FilterVintage), item("Transición", Icons.Rounded.Compare),
             item("Ajustes", Icons.Rounded.Tune), item("Subtítulos", Icons.Rounded.Subtitles),
-            item("Capas", Icons.Rounded.Layers), item("Vectores", Icons.Rounded.Draw))
+            item("Capas", Icons.Rounded.Layers), item("Vectores", Icons.Rounded.Draw),
+            item("IA", Icons.Rounded.SmartToy))
     }
 }
 

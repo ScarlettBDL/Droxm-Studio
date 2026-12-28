@@ -10,8 +10,8 @@ android {
         applicationId = "com.droxm.studio"
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.8"
+        versionCode = 9
+        versionName = "0.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Solo las arquitecturas de celulares (y la del emulador), para que el APK no crezca de más.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }

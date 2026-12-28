@@ -404,4 +404,57 @@ class UiTest {
         // El 4K depende del codificador de cada equipo: si no puede, tiene que avisar y no colgarse.
         export(project, true, false)
     }
+
+    /** Una IA conectada por MCP puede armar un video, y sin la clave no entra nadie. */
+    @Test
+    fun mcp() {
+        lateinit var vm: EditorViewModel
+        instrumentation.runOnMainSync { vm = EditorViewModel(context.applicationContext as android.app.Application) }
+        val server = McpServer("clave", McpTools(vm, File(context.filesDir, "frames")), port = 0)
+
+        fun post(body: String, token: String = "clave", extra: String = ""): Pair<Int, String> =
+            java.net.Socket("127.0.0.1", server.port).use { s ->
+                s.soTimeout = 60_000
+                val data = body.toByteArray()
+                s.getOutputStream().write(("POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\n$extra" +
+                    "Content-Length: ${data.size}\r\n\r\n").toByteArray() + data)
+                val reply = String(s.getInputStream().readBytes())
+                reply.split(' ')[1].toInt() to reply.substringAfter("\r\n\r\n")
+            }
+
+        fun tool(name: String, args: String = "{}"): org.json.JSONObject {
+            val (status, body) = post("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$name","arguments":$args}}""")
+            assertEquals(200, status)
+            return org.json.JSONObject(body).getJSONObject("result")
+        }
+
+        fun ok(name: String, args: String = "{}") = tool(name, args).also { assertFalse("$name: $it", it.optBoolean("isError")) }
+            .getJSONArray("content").getJSONObject(0)
+
+        try {
+            assertEquals(401, post("{}", token = "otra").first)
+            assertEquals(403, post("{}", extra = "Origin: https://ejemplo.com\r\n").first)
+            val hello = post("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""")
+            assertTrue(hello.second, hello.second.contains("droxm-studio"))
+            assertEquals(202, post("""{"jsonrpc":"2.0","method":"notifications/initialized"}""").first)
+            assertTrue(post("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""").second.contains("add_text"))
+
+            assertTrue(tool("get_project").getBoolean("isError"))
+            ok("create_project", """{"name":"Hecho por IA","ratio":"SQUARE"}""")
+            ok("add_background", """{"color":"#0000FF"}""")
+            ok("add_text", """{"text":"Hola","start":0,"duration":2,"scale":2,"color":"#FFFF00"}""")
+            ok("add_effect", """{"effect":"VIGNETTE"}""")
+            val project = org.json.JSONObject(ok("get_project").getString("text"))
+            assertEquals("SQUARE", project.getString("ratio"))
+            assertEquals(2, project.getJSONArray("layers").length())
+            val id = project.getJSONArray("layers").getJSONObject(0).getLong("id")
+            ok("edit_layer", """{"id":$id,"text":"Chau"}""")
+            assertTrue(tool("edit_layer", """{"id":$id,"anim_in":"NADA_DE_ESO"}""").getBoolean("isError"))
+            assertEquals("image", ok("see_frame", """{"time":1}""").getString("type"))
+            ok("undo")
+            assertTrue(ok("get_project").getString("text").contains("Hola"))
+        } finally {
+            server.stop()
+        }
+    }
 }
