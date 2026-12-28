@@ -2,3 +2,4 @@
 build/
 *.apk
 local.properties
+app/src/main/jniLibs/

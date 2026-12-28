@@ -55,6 +55,29 @@ class McpServer(private val token: String, private val handler: McpHandler, lan:
         return out.toString()
     }
 
+    private fun InputStream.exactly(length: Int): ByteArray? {
+        val out = ByteArray(length)
+        var read = 0
+        while (read < length) {
+            val n = read(out, read, length - read)
+            if (n < 0) return null
+            read += n
+        }
+        return out
+    }
+
+    /** Cuerpo en pedazos, como lo puede reenviar un túnel. */
+    private fun InputStream.chunked(): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        while (true) {
+            val size = line().substringBefore(';').trim().toIntOrNull(16) ?: return null
+            if (size == 0) return out.toByteArray()
+            if (size < 0 || size > MAX_BODY - out.size()) return null
+            out.write(exactly(size) ?: return null)
+            line()
+        }
+    }
+
     private fun serve(client: Socket) {
         runCatching {
             client.use { s ->
@@ -82,23 +105,26 @@ class McpServer(private val token: String, private val handler: McpHandler, lan:
                 }
                 val method = request.getOrNull(0)
                 val path = request.getOrNull(1).orEmpty().substringBefore('?')
-                // Una página web abierta en el celular no puede usar el servidor.
-                val origin = headers["origin"]
-                if (origin != null && !Regex("""https?://(localhost|127\.0\.0\.1)(:\d+)?""").matches(origin)) {
-                    return reply("403 Forbidden")
+                fun matches(value: String) = MessageDigest.isEqual(value.toByteArray(), token.toByteArray())
+                // La clave puede ir en la dirección (conectores que no dejan poner encabezados) o en Authorization.
+                val inPath = path.startsWith("/mcp/") && matches(path.removePrefix("/mcp/"))
+                if (!inPath) {
+                    // Fuera de /mcp se contesta "no existe", para no parecer un servidor con inicio de sesión.
+                    if (path != "/mcp") return reply("404 Not Found")
+                    // Una página web abierta en el celular no puede usar el servidor.
+                    val origin = headers["origin"]
+                    if (origin != null && !Regex("""https?://(localhost|127\.0\.0\.1)(:\d+)?""").matches(origin)) {
+                        return reply("403 Forbidden")
+                    }
+                    if (!matches(headers["authorization"].orEmpty().removePrefix("Bearer ").trim())) return reply("401 Unauthorized")
                 }
-                val sent = headers["authorization"].orEmpty().removePrefix("Bearer ").trim()
-                if (!MessageDigest.isEqual(sent.toByteArray(), token.toByteArray())) return reply("401 Unauthorized")
-                if (path != "/mcp") return reply("404 Not Found")
                 if (method != "POST") return reply("405 Method Not Allowed")
-                val length = headers["content-length"]?.toIntOrNull() ?: return reply("411 Length Required")
-                if (length !in 0..MAX_BODY) return reply("413 Payload Too Large")
-                val body = ByteArray(length)
-                var read = 0
-                while (read < length) {
-                    val n = input.read(body, read, length - read)
-                    if (n < 0) return reply("400 Bad Request")
-                    read += n
+                val body = if (headers["transfer-encoding"].equals("chunked", ignoreCase = true)) {
+                    input.chunked() ?: return reply("400 Bad Request")
+                } else {
+                    val length = headers["content-length"]?.toIntOrNull() ?: return reply("411 Length Required")
+                    if (length !in 0..MAX_BODY) return reply("413 Payload Too Large")
+                    input.exactly(length) ?: return reply("400 Bad Request")
                 }
                 val message = runCatching { JSONObject(String(body)) }.getOrNull() ?: return reply("400 Bad Request")
                 // Las notificaciones no llevan respuesta.

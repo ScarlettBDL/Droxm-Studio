@@ -457,4 +457,51 @@ class UiTest {
             server.stop()
         }
     }
+
+    /** El túnel de verdad: de internet al servidor de la app y de vuelta. */
+    @Test
+    fun tunel() {
+        lateinit var vm: EditorViewModel
+        instrumentation.runOnMainSync { vm = EditorViewModel(context.applicationContext as android.app.Application) }
+        val server = McpServer("clavelarga", McpTools(vm, File(context.filesDir, "frames")), port = 0)
+        val tunnel = Tunnel(context)
+        try {
+            assertTrue("Falta el programa del túnel", tunnel.binary.exists())
+            val ready = CountDownLatch(1)
+            var public = ""
+            var end = ""
+            ActivityScenario.launch(MainActivity::class.java).use {
+                tunnel.start(server.port, { public = it; ready.countDown() }, { end = it; ready.countDown() })
+                assertTrue("El túnel no abrió", ready.await(90, TimeUnit.SECONDS))
+                assertTrue("El túnel se cortó: $end", public.startsWith("https://"))
+
+                fun post(path: String): Pair<Int, String> {
+                    val c = java.net.URL(public + path).openConnection() as java.net.HttpURLConnection
+                    c.connectTimeout = 10_000
+                    c.readTimeout = 20_000
+                    c.requestMethod = "POST"
+                    c.doOutput = true
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.setRequestProperty("Accept", "application/json, text/event-stream")
+                    c.outputStream.use { it.write("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""".toByteArray()) }
+                    val code = c.responseCode
+                    return code to if (code == 200) c.inputStream.use { String(it.readBytes()) } else ""
+                }
+                // El nombre nuevo tarda un poco en existir en internet.
+                var answer = 0 to ""
+                var error = ""
+                val limit = System.currentTimeMillis() + 120_000
+                while (answer.first != 200 && System.currentTimeMillis() < limit) {
+                    Thread.sleep(5_000)
+                    runCatching { answer = post("/mcp/clavelarga") }.onFailure { error = it.toString() }
+                }
+                assertEquals("Sin respuesta por el túnel: $error", 200, answer.first)
+                assertTrue(answer.second.contains("add_text"))
+                assertEquals(404, post("/mcp/otra").first)
+            }
+        } finally {
+            tunnel.stop()
+            server.stop()
+        }
+    }
 }

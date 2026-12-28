@@ -626,9 +626,33 @@ private fun LayersPanel(vm: EditorViewModel) {
 @Composable
 private fun McpPanel(vm: EditorViewModel) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    Text("Dejá que una IA con MCP edite tu proyecto. Funciona mientras la app está abierta.", fontSize = 12.sp, color = Muted)
+    fun copy(value: String, notice: String) {
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString(value))
+        vm.message = notice
+    }
+    // Para que se vea la notificación del túnel; si no se concede, el túnel funciona igual.
+    val notify = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { vm.setTunnel(true) }
+    Text("Dejá que una IA con MCP edite tu proyecto.", fontSize = 12.sp, color = Muted)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Servidor para IA", Modifier.weight(1f))
+        Text("Conectar desde Claude (internet)", Modifier.weight(1f))
+        Switch(vm.tunnelUrl != null, { on ->
+            if (on && android.os.Build.VERSION.SDK_INT >= 33) notify.launch("android.permission.POST_NOTIFICATIONS")
+            else vm.setTunnel(on)
+        }, Modifier.testTag("tunel"))
+    }
+    val public = vm.tunnelUrl
+    if (public != null) {
+        if (public.isEmpty()) Text("Abriendo el túnel…", fontSize = 12.sp, color = Muted)
+        else {
+            Big("Copiar enlace para Claude") { copy("$public/mcp/${vm.mcpToken}", "Enlace copiado") }
+            Text("En Claude: Conectores → Agregar conector personalizado → pegá el enlace, sin inicio de sesión. " +
+                "Cambia cada vez que abrís el túnel. No lo compartas: quien lo tenga puede editar tu proyecto.",
+                fontSize = 11.sp, color = Muted)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Servidor local", Modifier.weight(1f))
         Switch(vm.mcpOn, { vm.setMcp(it) }, Modifier.testTag("mcp"))
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -639,14 +663,10 @@ private fun McpPanel(vm: EditorViewModel) {
     if (!vm.mcpOn) return
     val host = if (vm.mcpLan) localAddresses().firstOrNull() ?: "127.0.0.1" else "127.0.0.1"
     val url = "http://$host:8765/mcp"
-    Label("Dirección")
+    Label("Dirección local")
     Text(url, fontSize = 13.sp)
-    Label("Clave")
-    Text(vm.mcpToken, fontSize = 12.sp)
-    Big("Copiar comando para Claude Code") {
-        clipboard.setText(androidx.compose.ui.text.AnnotatedString(
-            "claude mcp add --transport http droxm $url --header \"Authorization: Bearer ${vm.mcpToken}\""))
-        vm.message = "Comando copiado"
+    Big("Copiar comando para Claude Code", false) {
+        copy("claude mcp add --transport http droxm $url --header \"Authorization: Bearer ${vm.mcpToken}\"", "Comando copiado")
     }
     Big("Cambiar la clave", false) { vm.renewMcpToken() }
 }

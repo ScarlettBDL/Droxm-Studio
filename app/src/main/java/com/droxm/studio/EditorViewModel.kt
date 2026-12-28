@@ -266,7 +266,29 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         return bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString("token", it).apply() }
     }
 
+    private val tunnel = Tunnel(app)
+    /** Dirección pública mientras el túnel está abierto; vacía mientras conecta, null si está apagado. */
+    var tunnelUrl by mutableStateOf<String?>(null)
+        private set
+
+    fun setTunnel(on: Boolean) {
+        if (!on) {
+            tunnel.stop()
+            tunnelUrl = null
+            return
+        }
+        if (!mcpOn) setMcp(true)
+        if (!mcpOn) return
+        tunnelUrl = ""
+        runCatching {
+            tunnel.start(8765,
+                onUrl = { url -> viewModelScope.launch { if (tunnelUrl != null) tunnelUrl = url } },
+                onEnd = { why -> viewModelScope.launch { tunnelUrl = null; message = "Se cortó el túnel: $why" } })
+        }.onFailure { tunnelUrl = null; tunnel.stop(); message = it.message ?: "No se pudo abrir el túnel" }
+    }
+
     fun setMcp(on: Boolean, lan: Boolean = mcpLan) {
+        if (!on) setTunnel(false)
         server?.stop()
         server = null
         mcpOn = false
@@ -1144,6 +1166,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        tunnel.stop()
         server?.stop()
         stopRecording()
         cancelWork()

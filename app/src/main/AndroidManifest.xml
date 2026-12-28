@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Solo si se graba la voz en off. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Solo para el túnel de la conexión con IA, que sigue activo en segundo plano. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application
         android:label="Droxm Studio"
@@ -19,6 +23,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".TunnelService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- Instala el selector de fotos moderno en celulares que no lo traen. -->
         <service
             android:name="com.google.android.gms.metadata.ModuleDependencies"
