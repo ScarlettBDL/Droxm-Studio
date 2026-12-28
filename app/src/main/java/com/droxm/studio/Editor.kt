@@ -308,6 +308,8 @@ private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
         layer?.kind == Kind.FX -> listOf(split, item("Intensidad", Icons.Rounded.Tune), copy, more, delete)
         layer?.kind == Kind.SUBS -> listOf(item("Plantilla", Icons.Rounded.AutoAwesome),
             item("Palabras", Icons.Rounded.Edit), transform, curves, split) + end
+        layer?.kind == Kind.IMAGE || layer?.kind == Kind.VIDEO ->
+            listOf(style, item("Croma", Icons.Rounded.Colorize), anim, transform, curves, split) + end
         layer != null -> listOf(style, anim, transform, curves, split) + end
         else -> listOf(item("Medios", Icons.Rounded.Image), item("Audio", Icons.Rounded.MusicNote),
             item("Texto", Icons.Rounded.TextFields), item("Stickers", Icons.Rounded.StarOutline), effects,
@@ -334,7 +336,7 @@ fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 class Pickers(
     val media: () -> Unit, val image: () -> Unit, val music: () -> Unit,
-    val videoAudio: () -> Unit, val record: () -> Unit,
+    val videoAudio: () -> Unit, val record: () -> Unit, val overlayVideo: () -> Unit,
 )
 
 @Composable
@@ -344,6 +346,7 @@ private fun rememberPickers(vm: EditorViewModel): Pickers {
         if (it.isNotEmpty()) vm.addMedia(it)
     }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(vm::addImage) }
+    val overlay = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(vm::addVideoLayer) }
     val music = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::addAudio) }
     val context = LocalContext.current
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -359,6 +362,7 @@ private fun rememberPickers(vm: EditorViewModel): Pickers {
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startRecording()
             else mic.launch(Manifest.permission.RECORD_AUDIO)
         },
+        { overlay.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
     )
 }
 

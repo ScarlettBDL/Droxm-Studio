@@ -84,7 +84,12 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
     private var transformer: Transformer? = null
     private val file = File(context.cacheDir, "export.mp4")
 
-    fun start(project: Project, hd: Boolean, onDone: (String?) -> Unit) {
+    @Volatile private var cancelled = false
+
+    /** [gif] exporta en chico y después lo convierte; [uhd] triplica la base de 720p. */
+    fun start(project: Project, hd: Boolean, uhd: Boolean = false, gif: Boolean = false, onDone: (String?) -> Unit) {
+        cancelled = false
+        val scale = when { gif -> 0.5f; uhd -> 3f; hd -> 1.5f; else -> 1f }
         runCatching {
             file.delete()
             val t = Transformer.Builder(context)
@@ -92,8 +97,17 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        val error = runCatching { saveToGallery() }.exceptionOrNull()
-                        onDone(error?.message)
+                        if (!gif) {
+                            onDone(runCatching { saveToGallery() }.exceptionOrNull()?.message)
+                            return
+                        }
+                        // Convertir lleva un rato: fuera del hilo de la pantalla.
+                        val main = android.os.Handler(android.os.Looper.getMainLooper())
+                        Thread {
+                            val error = runCatching { saveGif() }.exceptionOrNull()
+                            file.delete()
+                            if (!cancelled) main.post { onDone(error?.let { it.message ?: "No se pudo crear el GIF" }) }
+                        }.start()
                     }
 
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
@@ -102,7 +116,7 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
                 })
                 .build()
             transformer = t
-            t.start(composition(project, hd), file.absolutePath)
+            t.start(composition(project, scale), file.absolutePath)
         }.onFailure { onDone(it.message ?: "No se pudo exportar") }
     }
 
@@ -112,13 +126,14 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
     }
 
     fun cancel() {
+        cancelled = true
         transformer?.cancel()
         transformer = null
     }
 
-    private fun composition(p: Project, hd: Boolean): Composition {
-        val width = if (hd) p.ratio.w * 3 / 2 else p.ratio.w
-        val height = if (hd) p.ratio.h * 3 / 2 else p.ratio.h
+    private fun composition(p: Project, scale: Float): Composition {
+        val width = (p.ratio.w * scale).toInt()
+        val height = (p.ratio.h * scale).toInt()
         val video = p.clips.mapIndexed { i, c ->
             val item = MediaItem.Builder().setUri(Uri.parse(c.uri))
             if (c.isImage) {
@@ -218,17 +233,46 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
     private fun clipping(from: Long, dur: Long) = MediaItem.ClippingConfiguration.Builder()
         .setStartPositionMs(from).setEndPositionMs(from + dur).build()
 
+    private fun saveGif() {
+        val temp = File(context.cacheDir, "export.gif")
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(file.absolutePath)
+            val length = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+            temp.outputStream().buffered().use { out ->
+                var gif: Gif? = null
+                for (i in 0 until (minOf(length, 15_000) / 100).toInt().coerceAtLeast(1)) {
+                    if (cancelled) return
+                    val frame = r.getFrameAtTime(i * 100_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: continue
+                    val g = gif ?: Gif(out, frame.width, frame.height).also { gif = it }
+                    g.frame(if (frame.config == Bitmap.Config.ARGB_8888) frame else frame.copy(Bitmap.Config.ARGB_8888, false), 10)
+                }
+                (gif ?: error("No se pudo leer el video")).end()
+            }
+            insert(temp, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "Droxm_${System.currentTimeMillis()}.gif",
+                "image/gif", "${Environment.DIRECTORY_PICTURES}/DroxmStudio")
+        } finally {
+            r.release()
+            temp.delete()
+        }
+    }
+
     private fun saveToGallery() {
+        insert(file, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "Droxm_${System.currentTimeMillis()}.mp4",
+            "video/mp4", "${Environment.DIRECTORY_MOVIES}/DroxmStudio")
+        file.delete()
+    }
+
+    private fun insert(source: File, collection: Uri, name: String, mime: String, folder: String) {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "Droxm_${System.currentTimeMillis()}.mp4")
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/DroxmStudio")
-            put(MediaStore.Video.Media.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("Sin acceso a la galería")
-        resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
-        resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
-        file.delete()
+        val uri = resolver.insert(collection, values) ?: error("Sin acceso a la galería")
+        resolver.openOutputStream(uri)!!.use { out -> source.inputStream().use { it.copyTo(out) } }
+        resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
     }
 }

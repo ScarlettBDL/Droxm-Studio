@@ -64,7 +64,7 @@ class Renderer(private val context: Context) {
                 val lines = l.text.split('\n')
                 box(lines.maxOf { paint.measureText(it) } / 2, lines.size * paint.fontSpacing / 2)
             }
-            Kind.IMAGE -> box(w * 0.25f * s, w * 0.25f * s)
+            Kind.IMAGE, Kind.VIDEO -> box(w * 0.25f * s, w * 0.25f * s)
             Kind.SUBS -> box(w * 0.45f * s, w * 0.1f * s)
             Kind.PATH -> if (l.points.isEmpty()) RectF() else RectF(
                 l.points.minOf { it.x } * w * s, l.points.minOf { it.y } * w * s,
@@ -166,7 +166,7 @@ class Renderer(private val context: Context) {
         canvas.rotate(turn)
         when (l.kind) {
             Kind.TEXT -> drawText(canvas, w * 0.09f * s, l, typed)
-            Kind.IMAGE -> drawImage(canvas, w * 0.25f * s, l)
+            Kind.IMAGE, Kind.VIDEO -> drawImage(canvas, w * 0.25f * s, l, local)
             Kind.AUDIO, Kind.FX -> Unit
             Kind.PATH -> drawPath(canvas, w, s, l)
             Kind.SUBS -> drawWords(canvas, w, w * 0.105f * s, local + l.trimMs, l, alpha.coerceIn(0f, 1f))
@@ -244,8 +244,21 @@ class Renderer(private val context: Context) {
         lines()
     }
 
-    private fun drawImage(canvas: Canvas, hw: Float, l: Layer) {
-        val b = bitmap(l.uri) ?: return
+    /** La imagen de la capa en ese momento, ya recortada por croma si corresponde. */
+    private fun picture(l: Layer, local: Long): Bitmap? {
+        val uri = if (l.kind != Kind.VIDEO) l.uri else {
+            val last = (l.srcMs * PIP_FPS / 1000 - 1).coerceAtLeast(0)
+            val i = ((local + l.trimMs) * PIP_FPS / 1000).coerceIn(0, last)
+            Uri.fromFile(java.io.File(l.uri, "$i.jpg")).toString()
+        }
+        val source = bitmap(uri, if (l.chroma == 0) 1280 else 720) ?: return null
+        if (l.chroma == 0) return source
+        val key = "$uri#${l.chroma}"
+        return cache.get(key) ?: chromaKey(source, l.chroma).also { cache.put(key, it) }
+    }
+
+    private fun drawImage(canvas: Canvas, hw: Float, l: Layer, local: Long) {
+        val b = picture(l, local) ?: return
         val hh = hw * b.height / b.width
         val r = minOf(hw, hh)
         val box = if (l.mask == Mask.CIRCLE || l.mask == Mask.DIAMOND) RectF(-r, -r, r, r) else RectF(-hw, -hh, hw, hh)

@@ -14,6 +14,7 @@ data class Info(
     val modified: Long = System.currentTimeMillis(),
     val workMs: Long = 0,
     val hd: Boolean = true,
+    val uhd: Boolean = false,
 )
 
 data class Entry(val info: Info, val project: Project)
@@ -48,7 +49,7 @@ class Store(context: Context) {
         val o = JSONObject(AtomicFile(f).readFully().decodeToString())
         Entry(
             Info(o.getLong("id"), o.getString("name"), o.getLong("created"), o.getLong("modified"),
-                o.optLong("work"), o.optBoolean("hd", true)),
+                o.optLong("work"), o.optBoolean("hd", true), o.optBoolean("uhd")),
             Project.fromJson(o.getString("project")),
         )
     }.getOrNull()
@@ -58,7 +59,7 @@ class Store(context: Context) {
     fun save(e: Entry) {
         val json = JSONObject()
             .put("id", e.info.id).put("name", e.info.name).put("created", e.info.created)
-            .put("modified", e.info.modified).put("work", e.info.workMs).put("hd", e.info.hd)
+            .put("modified", e.info.modified).put("work", e.info.workMs).put("hd", e.info.hd).put("uhd", e.info.uhd)
             .put("project", e.project.toJson())
             .toString()
         val atomic = AtomicFile(file(e.info.id))

@@ -13,6 +13,7 @@ Subí la carpeta a un repo de GitHub (con `.github/`). En **Actions → Build AP
 - Dibujo con lápiz o por puntos, selección múltiple, unir capas y curvas propias
 - Velocidad, volumen, filtros, ajustes de color y transiciones; extraer audio; 720p o 1080p
 - 19 efectos de video en capas, transiciones, fondos, sonidos, grabación de voz, capas con bloqueo e imán
+- Video sobre video (con croma), invertir clip, reducir ruido, detectar el ritmo, exportar GIF y 4K
 
 ## Pendiente
 Modos de fusión con el video, croma, video sobre video, invertir clip, curvas de velocidad y desenfoques.

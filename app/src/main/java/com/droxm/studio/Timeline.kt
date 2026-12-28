@@ -42,6 +42,7 @@ private fun Kind.color() = when (this) {
     Kind.SUBS -> Color(0xFF7C5CFF)
     Kind.GROUP -> Color(0xFF3B4F7D)
     Kind.FX -> Color(0xFF6A4BD8)
+    Kind.VIDEO -> Color(0xFF2B5C9E)
     else -> Color(0xFF7A5738)
 }
 
@@ -50,6 +51,7 @@ private val CLIP_COLORS = listOf(Color(0xFF27606B), Color(0xFF3B4F7D), Color(0xF
 private fun Layer.label() = when (kind) {
     Kind.TEXT -> text
     Kind.IMAGE -> "Imagen"
+    Kind.VIDEO -> "Video"
     Kind.RECT -> "Cuadrado"
     Kind.CIRCLE -> "Círculo"
     Kind.TRIANGLE -> "Triángulo"
@@ -240,6 +242,13 @@ private fun LayerRow(vm: EditorViewModel, l: Layer, dpPerSec: Float, density: Fl
                     i++
                 }
             }
+            // Marcas del ritmo detectado.
+            if (l.beats.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
+                l.beats.forEach { b ->
+                    val at = (b - l.trimMs) / 1000f * dpPerSec * density
+                    if (at >= 0 && at <= size.width) drawRect(Color(0xFFFFE066), Offset(at, 0f), Size(2.dp.toPx(), size.height * 0.45f))
+                }
+            }
             ClipName(l.kind.icon(), l.label(), l.id == vm.selected)
             l.keyTimes.filter { it in 0..l.durMs }.forEach { k ->
                 Box(Modifier.align(Alignment.BottomStart)
@@ -265,6 +274,7 @@ private fun BoxScope.ClipName(icon: ImageVector, name: String, selected: Boolean
 private fun Kind.icon() = when (this) {
     Kind.TEXT -> Icons.Rounded.TextFields
     Kind.IMAGE -> Icons.Rounded.Image
+    Kind.VIDEO -> Icons.Rounded.Movie
     Kind.AUDIO -> Icons.Rounded.MusicNote
     Kind.SUBS -> Icons.Rounded.Subtitles
     Kind.FX -> Icons.Rounded.AutoFixHigh

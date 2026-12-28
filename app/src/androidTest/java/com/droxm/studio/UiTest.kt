@@ -327,4 +327,81 @@ class UiTest {
         assertTrue(done.await(240, TimeUnit.SECONDS))
         assertNull(error)
     }
+
+    /** Croma, video sobre video, invertir, ruido, ritmo, GIF y 4K. */
+    @Test
+    fun procesos() {
+        val photo = image()
+        val movie = video(photo)
+
+        // El croma vuelve transparente el verde y deja lo demás.
+        val green = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        green.eraseColor(Color.rgb(0, 177, 64))
+        green.setPixel(0, 0, Color.RED)
+        val keyed = chromaKey(green, 0xFF00B140.toInt())
+        assertEquals(0, Color.alpha(keyed.getPixel(4, 4)))
+        assertEquals(255, Color.alpha(keyed.getPixel(0, 0)))
+
+        val frames = File(context.cacheDir, "pip").apply { deleteRecursively() }
+        extractFrames(context, movie, frames, 1000)
+        assertEquals(PIP_FPS, frames.listFiles()!!.size)
+
+        val reversed = File(context.cacheDir, "alreves.mp4")
+        reverseVideo(context, movie, 0, 1000, reversed)
+        val r = android.media.MediaMetadataRetriever()
+        r.setDataSource(reversed.absolutePath)
+        val length = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+        // El círculo amarillo de arriba tiene que seguir en su lugar y con su color.
+        val first = r.getFrameAtTime(0)!!
+        val dot = first.getPixel(first.width / 2, first.height * 300 / 1280)
+        r.release()
+        assertTrue("Largo: $length", length in 800..1200)
+        assertTrue("Color: ${Integer.toHexString(dot)}", Color.red(dot) > 170 && Color.green(dot) > 170 && Color.blue(dot) < 120)
+
+        // Un golpe cada medio segundo sobre un zumbido bajo.
+        val rate = 8000
+        val random = java.util.Random(1)
+        val samples = ShortArray(rate * 4) { i ->
+            val hit = i % (rate / 2) < rate / 20 && i >= rate / 2
+            (if (hit) (12000 * kotlin.math.sin(i * 0.9)).toInt() else random.nextInt(200) - 100).toShort()
+        }
+        val wav = File(context.cacheDir, "golpes.wav")
+        writeWav(Pcm(samples, rate), wav)
+        val pcm = decodeAudio(context, Uri.fromFile(wav).toString())
+        assertEquals(rate, pcm.rate)
+        assertEquals(samples.size, pcm.samples.size)
+        val beats = findBeats(pcm)
+        assertEquals("Golpes: $beats", 7, beats.size)
+        val clean = denoise(pcm).samples
+        fun loud(s: ShortArray, from: Int, to: Int) = (from until to).sumOf { kotlin.math.abs(s[it].toInt()) } / (to - from)
+        assertTrue("No bajó el ruido", loud(clean, 2000, 3500) < loud(samples, 2000, 3500) / 3)
+        assertTrue("Se comió el golpe", loud(clean, rate / 2 + 100, rate / 2 + 350) > 4000)
+
+        fun export(project: Project, uhd: Boolean, gif: Boolean): String? {
+            val done = CountDownLatch(1)
+            var error: String? = null
+            instrumentation.runOnMainSync {
+                Exporter(context, Renderer(context)).start(project, false, uhd, gif) { error = it; done.countDown() }
+            }
+            assertTrue(done.await(240, TimeUnit.SECONDS))
+            return error
+        }
+        val pip = Layer(2, Kind.VIDEO, 0, 1000, uri = frames.absolutePath, srcMs = 1000, chroma = 0xFF00B140.toInt())
+        val project = Project(listOf(Clip(1, photo, true, 600_000, 0, 1000, 720, 1280)), listOf(pip))
+        assertNull(export(project, false, true))
+        context.contentResolver.query(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf("_id"),
+            "mime_type='image/gif'", null, "_id DESC")!!.use { c ->
+            assertTrue("No se guardó el GIF", c.moveToFirst())
+            val uri = android.content.ContentUris.withAppendedId(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0))
+            val gif = android.graphics.ImageDecoder.decodeBitmap(
+                android.graphics.ImageDecoder.createSource(context.contentResolver, uri)) { d, _, _ ->
+                d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+            assertEquals(360, gif.width)
+            val bg = gif.getPixel(20, gif.height - 20)
+            assertTrue("Color del GIF: ${Integer.toHexString(bg)}", Color.blue(bg) > 90 && Color.red(bg) < 80)
+        }
+        // El 4K depende del codificador de cada equipo: si no puede, tiene que avisar y no colgarse.
+        export(project, true, false)
+    }
 }

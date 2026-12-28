@@ -191,7 +191,7 @@ data class Clip(
     }
 }
 
-enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS, HEART, ARROW, FX }
+enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS, HEART, ARROW, FX, VIDEO }
 
 data class Layer(
     val id: Long, val kind: Kind,
@@ -216,6 +216,10 @@ data class Layer(
     val locked: Boolean = false,
     /** Solo en capas de efecto. */
     val videoFx: VideoFx = VideoFx.SHAKE, val amount: Float = 0.7f,
+    /** Color que se vuelve transparente en imágenes y videos superpuestos; 0 = ninguno. */
+    val chroma: Int = 0,
+    /** Golpes del ritmo, en ms del archivo de audio. */
+    val beats: List<Long> = emptyList(),
 ) {
     /** Multiplicador de volumen [local] ms después del inicio de la capa. */
     fun fadeGain(local: Long): Float {
@@ -309,6 +313,7 @@ data class Project(
             .put("children", JSONArray(children.map { it.json() }))
             .put("hidden", hidden).put("fadeIn", fadeInMs).put("fadeOut", fadeOutMs)
             .put("locked", locked).put("vfx", videoFx.name).put("amount", amount.toDouble())
+            .put("chroma", chroma).put("beats", JSONArray(beats))
 
         private fun JSONObject.arrays(key: String) =
             optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONArray(it) } }.orEmpty()
@@ -329,6 +334,8 @@ data class Project(
             hidden = o.optBoolean("hidden"), fadeInMs = o.optLong("fadeIn"), fadeOutMs = o.optLong("fadeOut"),
             locked = o.optBoolean("locked"), videoFx = o.enum("vfx", VideoFx.SHAKE),
             amount = o.optDouble("amount", 0.7).toFloat(),
+            chroma = o.optInt("chroma"),
+            beats = o.optJSONArray("beats")?.let { a -> (0 until a.length()).map { a.getLong(it) } }.orEmpty(),
         )
 
         private inline fun <reified T : Enum<T>> JSONObject.enum(key: String, default: T): T =

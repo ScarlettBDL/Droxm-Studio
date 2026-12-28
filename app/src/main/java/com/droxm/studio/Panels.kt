@@ -168,9 +168,10 @@ fun PanelContent(
         ))
         "Formato" -> Ratio.entries.forEach { r -> Big(r.label, r == vm.project.ratio) { vm.setRatio(r); onClose() } }
         "Exportar" -> {
-            val hd = vm.info?.hd ?: true
-            Chips(listOf(false, true), hd, { if (it) "1080p" else "720p" }) { vm.setQuality(it) }
+            val quality = if (vm.info?.uhd == true) 2 else if (vm.info?.hd != false) 1 else 0
+            Chips(listOf(0, 1, 2), quality, { listOf("720p", "1080p", "4K")[it] }) { vm.setQuality(it >= 1, it == 2) }
             Big("Exportar video") { onClose(); vm.export() }
+            Big("Exportar GIF (hasta 15 s)", false) { onClose(); vm.export(gif = true) }
             Big("Guardar fotograma", false) { onClose(); vm.saveFrame() }
         }
         "Audio" -> AudioPanel(vm, picker, onClose)
@@ -235,6 +236,11 @@ fun PanelContent(
             Text("Las capas unidas se mueven, animan y duran como una sola.", fontSize = 12.sp, color = Muted)
             Spacer(Modifier.height(10.dp))
             Pill("Unir ${vm.targets.size} capas", enabled = vm.targets.size > 1) { vm.group() }
+        }
+        "Croma" -> vm.selectedLayer?.let { l ->
+            Label("Color que se vuelve transparente")
+            val colors = listOf(0 to "Nada", 0xFF00B140.toInt() to "Verde", 0xFF0047FF.toInt() to "Azul", 0xFFFF00FF.toInt() to "Magenta")
+            Chips(colors, colors.find { it.first == l.chroma }, { it.second }) { (c, _) -> vm.apply { it.copy(chroma = c) } }
         }
         "Más" -> More(vm, onWrite, onClose)
     }
@@ -309,7 +315,7 @@ private fun Style(vm: EditorViewModel) {
         Label("Letra")
         Chips(Font.entries, l.font, { it.label }) { f -> vm.apply { it.copy(font = f) } }
     }
-    if (list.any { it.kind == Kind.IMAGE }) {
+    if (list.any { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }) {
         Label("Máscara")
         Chips(Mask.entries, l.mask, { it.label }) { m -> vm.apply { it.copy(mask = m) } }
     }
@@ -446,11 +452,16 @@ private fun More(vm: EditorViewModel, onWrite: () -> Unit, onClose: () -> Unit) 
             actions += Action("Al frente", Icons.Rounded.FlipToFront) { vm.raise(1) }
             actions += Action("Atrás", Icons.Rounded.FlipToBack) { vm.raise(-1) }
         }
+        if (layer?.kind == Kind.AUDIO) {
+            actions += Action("Quitar ruido", Icons.Rounded.NoiseAware) { onClose(); vm.reduceNoise() }
+            actions += Action("Ritmo", Icons.Rounded.Timeline) { onClose(); vm.detectBeats() }
+        }
         if (layer?.kind == Kind.GROUP) actions += Action("Separar", Icons.Rounded.LayersClear) { onClose(); vm.ungroup() }
         if (clip != null) {
             if (!clip.isImage) actions += Action("Congelar", Icons.Rounded.AcUnit) { vm.freeze() }
             actions += Action("Antes", Icons.AutoMirrored.Rounded.ArrowBack) { vm.move(-1) }
             actions += Action("Después", Icons.AutoMirrored.Rounded.ArrowForward) { vm.move(1) }
+            if (!clip.isImage) actions += Action("Invertir", Icons.Rounded.FastRewind) { onClose(); vm.reverse() }
             if (!clip.isImage) actions += Action("Sacar audio", Icons.Rounded.GraphicEq) { onClose(); vm.extractAudio() }
         }
     }
@@ -571,7 +582,10 @@ private fun MediaPanel(vm: EditorViewModel, picker: Pickers, onClose: () -> Unit
         ).map { (name, c) ->
             Action(name, Icons.Rounded.Wallpaper) { onClose(); vm.addBackground(c.first.toInt(), c.second.toInt()) }
         })
-        "Superponer" -> Big("Imagen sobre el video") { onClose(); picker.image() }
+        "Superponer" -> {
+            Big("Imagen sobre el video") { onClose(); picker.image() }
+            Big("Video sobre el video", false) { onClose(); picker.overlayVideo() }
+        }
         else -> Big("Abrir selector de fotos") { onClose(); picker.media() }
     }
 }
@@ -614,6 +628,7 @@ private fun Layer.title() = when (kind) {
     Kind.AUDIO -> "Audio"
     Kind.SUBS -> "Subtítulos"
     Kind.IMAGE -> "Imagen"
+    Kind.VIDEO -> "Video"
     Kind.GROUP -> "Grupo (${children.size})"
     Kind.PATH -> "Dibujo"
     else -> "Figura"

@@ -16,6 +16,9 @@ import kotlinx.coroutines.*
 
 private const val MIN_MS = 100L
 
+/** Capas cuyo largo está limitado por un archivo. */
+private val Kind.fromFile get() = this == Kind.AUDIO || this == Kind.VIDEO
+
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val renderer = Renderer(app)
     private val exporter = Exporter(app, renderer)
@@ -196,8 +199,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRatio(r: Ratio) = commit(project.copy(ratio = r))
 
-    fun setQuality(hd: Boolean) {
-        info = info?.copy(hd = hd)
+    fun setQuality(hd: Boolean, uhd: Boolean = false) {
+        info = info?.copy(hd = hd, uhd = uhd)
         dirty = true
     }
 
@@ -387,14 +390,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         selectedLayer?.let { l ->
             if (left) {
                 var lowest = -l.startMs
-                if (l.kind == Kind.AUDIO) lowest = maxOf(lowest, -l.trimMs)
+                if (l.kind.fromFile) lowest = maxOf(lowest, -l.trimMs)
                 val d = delta.coerceIn(minOf(lowest, 0), maxOf(l.durMs - MIN_MS, 0))
                 editLayer {
                     it.copy(startMs = it.startMs + d, durMs = it.durMs - d, trimMs = (it.trimMs + d).coerceAtLeast(0))
                         .mapProps { p -> p.shift(d) }
                 }
             } else {
-                val max = if (l.kind == Kind.AUDIO) l.srcMs - l.trimMs else 600_000L
+                val max = if (l.kind.fromFile) l.srcMs - l.trimMs else 600_000L
                 editLayer { it.copy(durMs = (it.durMs + delta).coerceIn(MIN_MS, maxOf(max, MIN_MS))) }
             }
         }
@@ -543,7 +546,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun sameDuration() {
         val dur = targets.firstOrNull()?.durMs ?: return
-        apply { it.copy(durMs = if (it.kind == Kind.AUDIO) minOf(dur, it.srcMs - it.trimMs) else dur) }
+        apply { it.copy(durMs = if (it.kind.fromFile) minOf(dur, it.srcMs - it.trimMs) else dur) }
     }
 
     /** Hace que entren una detrás de otra, con un pequeño desfase. */
@@ -858,7 +861,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         .mapProps { p -> p.shift(at) }
                 }
             } else {
-                val max = if (l.kind == Kind.AUDIO) l.srcMs - l.trimMs else Long.MAX_VALUE
+                val max = if (l.kind.fromFile) l.srcMs - l.trimMs else Long.MAX_VALUE
                 if (at < MIN_MS) return
                 snapshot()
                 editLayer { it.copy(durMs = at.coerceAtMost(max)) }
@@ -918,7 +921,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (!magnet) return start
         val marks = mutableListOf(0L, playhead)
         for (i in 0..project.clips.size) marks += project.clipStart(i)
-        for (l in project.layers) if (l.id != layer.id) { marks += l.startMs; marks += l.endMs }
+        for (l in project.layers) if (l.id != layer.id) {
+            marks += l.startMs
+            marks += l.endMs
+            l.beats.forEach { b -> if (b - l.trimMs in 0..l.durMs) marks += l.startMs + b - l.trimMs }
+        }
         val moves = marks.flatMap { listOf(it - start, it - start - layer.durMs) }
         val best = moves.minByOrNull { kotlin.math.abs(it) } ?: return start
         return if (kotlin.math.abs(best) <= reach) (start + best).coerceAtLeast(0) else start
@@ -994,15 +1001,90 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (ok) addAudio(Uri.fromFile(file), recordStart) else { file.delete(); message = "La grabación fue muy corta" }
     }
 
-    fun export() {
+    // --- Procesos largos: video sobre video, invertir, ruido y ritmo ---
+
+    /** Corre [block] en segundo plano con el cartel de avance; [done] solo si sigue abierto el mismo proyecto. */
+    private fun <T> task(title: String, block: (check: () -> Unit, progress: (Int) -> Unit) -> T, done: (T) -> Unit) {
+        if (working != null) return
+        playing = false
+        val target = info?.id
+        working = title
+        workJob = viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) { block({ ensureActive() }) { working = "$title $it%" } }
+            }
+            if (!isActive || info?.id != target) return@launch
+            working = null
+            result.onSuccess(done).onFailure { message = it.message ?: "No se pudo completar" }
+        }
+    }
+
+    private fun folder(name: String) = java.io.File(getApplication<Application>().filesDir, name).apply { mkdirs() }
+
+    fun addVideoLayer(uri: Uri) {
+        if (project.clips.isEmpty()) { message = "Agregá primero el video o la foto de fondo"; return }
+        keep(uri)
+        val meta = runCatching { metadata(uri) }.getOrNull()
+        if (meta == null || meta.durMs < MIN_MS) { message = "No se pudo abrir el video"; return }
+        val start = newStart()
+        val dur = minOf(meta.durMs, PIP_MAX_MS)
+        val dir = java.io.File(folder("pip"), "${newId()}")
+        task("Preparando video…", { check, progress ->
+            extractFrames(getApplication(), uri.toString(), dir, dur, check, progress)
+        }) {
+            val length = minOf(dur, project.durationMs - start).coerceAtLeast(MIN_MS)
+            val video = Layer(newId(), Kind.VIDEO, start, length, uri = dir.absolutePath, srcMs = dur, scale = Prop(1.2f))
+            // El sonido va como pista aparte, para poder bajarlo o borrarlo.
+            val sound = if (meta.hasAudio) Layer(newId(), Kind.AUDIO, start, length, uri = uri.toString(), srcMs = meta.durMs) else null
+            commit(project.copy(layers = project.layers + listOfNotNull(sound, video)))
+            select(video.id)
+        }
+    }
+
+    fun reverse() {
+        val c = selectedClip?.takeIf { !it.isImage } ?: return
+        val span = (c.durMs * c.speed).toLong()
+        if (span > REVERSE_MAX_MS) { message = "Para invertir, dividí el clip en partes de hasta 15 segundos"; return }
+        val file = java.io.File(folder("reversed"), "${newId()}.mp4")
+        task("Invirtiendo…", { check, progress ->
+            reverseVideo(getApplication(), c.uri, c.trimMs, c.trimMs + span, file, check, progress)
+        }) { (w, h) ->
+            val turned = c.copy(uri = Uri.fromFile(file).toString(), trimMs = 0, srcMs = span, width = w, height = h)
+            commit(project.copy(clips = project.clips.map { if (it.id == c.id) turned else it }))
+            loadThumb(turned)
+            message = "Video invertido (sin sonido). Con Deshacer vuelve el original."
+        }
+    }
+
+    fun reduceNoise() {
+        val l = selectedLayer?.takeIf { it.kind == Kind.AUDIO } ?: return
+        val file = java.io.File(folder("voice"), "clean_${newId()}.wav")
+        task("Quitando ruido…", { check, _ -> writeWav(denoise(decodeAudio(getApplication(), l.uri, check)), file) }) {
+            val uri = Uri.fromFile(file).toString()
+            commit(project.copy(layers = project.layers.map { if (it.id == l.id) it.copy(uri = uri) else it }))
+            message = "Ruido reducido"
+        }
+    }
+
+    fun detectBeats() {
+        val l = selectedLayer?.takeIf { it.kind == Kind.AUDIO } ?: return
+        task("Buscando el ritmo…", { check, _ -> findBeats(decodeAudio(getApplication(), l.uri, check)) }) { beats ->
+            if (beats.isEmpty()) { message = "No se encontraron golpes claros"; return@task }
+            commit(project.copy(layers = project.layers.map { if (it.id == l.id) it.copy(beats = beats) else it }))
+            message = "${beats.size} golpes marcados: con el imán, las capas se pegan a ellos"
+        }
+    }
+
+    fun export(gif: Boolean = false) {
         val hd = info?.hd ?: true
+        val uhd = info?.uhd ?: false
         if (project.clips.isEmpty() || exporting != null) return
         playing = false
         exporting = 0
-        exporter.start(project, hd) { error ->
+        exporter.start(project, hd, uhd, gif) { error ->
             progressJob?.cancel()
             exporting = null
-            message = error ?: "Guardado en Movies/DroxmStudio"
+            message = error ?: if (gif) "GIF guardado en Imágenes/DroxmStudio" else "Guardado en Movies/DroxmStudio"
         }
         if (exporting == null) return
         progressJob = viewModelScope.launch {
