@@ -487,7 +487,9 @@ class UiTest {
                     val code = c.responseCode
                     return code to if (code == 200) c.inputStream.use { String(it.readBytes()) } else ""
                 }
-                // El nombre nuevo tarda un poco en existir en internet.
+                // El nombre nuevo tarda un poco en existir en internet. Si se pregunta antes, el "no existe"
+                // queda guardado en el DNS y ya no se resuelve.
+                Thread.sleep(30_000)
                 var answer = 0 to ""
                 var error = ""
                 val limit = System.currentTimeMillis() + 120_000
