@@ -809,7 +809,7 @@ private fun McpPanel(vm: EditorViewModel) {
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { vm.setTunnel(true) }
     Text("Dejá que una IA con MCP edite tu proyecto.", fontSize = 12.sp, color = Muted)
     Label("Dirección para Claude")
-    Chips(TunnelMode.entries, vm.tunnelMode, { it.label }) { vm.setTunnelMode(it) }
+    Chips(TunnelMode.entries, vm.tunnelMode, { it.label }) { vm.chooseTunnelMode(it) }
     if (vm.tunnelMode != TunnelMode.QUICK) {
         val ng = vm.tunnelMode == TunnelMode.NGROK
         Text(if (ng) "Creá una cuenta gratis en ngrok.com, copiá tu Authtoken y tu dominio fijo (Domains)."

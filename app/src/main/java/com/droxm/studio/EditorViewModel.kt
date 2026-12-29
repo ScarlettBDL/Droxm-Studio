@@ -368,7 +368,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var tunnelHost by mutableStateOf(prefs.getString("host_${tunnelMode.name}", "")!!)
         private set
 
-    fun setTunnelMode(mode: TunnelMode) {
+    fun chooseTunnelMode(mode: TunnelMode) {
         setTunnel(false)
         tunnelMode = mode
         tunnelKey = prefs.getString("key_${mode.name}", "")!!
