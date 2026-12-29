@@ -767,7 +767,7 @@ class UiTest {
         val renderer = Renderer(context)
         fun draw(vararg layers: Layer, at: Long = 700): Bitmap {
             val b = Bitmap.createBitmap(360, 640, Bitmap.Config.ARGB_8888)
-            renderer.draw(android.graphics.Canvas(b), 360f, 640f, Project(layers = layers.toList()), at)
+            renderer.draw(android.graphics.Canvas(b), 360f, 640f, at, Project(layers = layers.toList()))
             return b
         }
         val star = Layer(1, Kind.STAR, 0, 3000, color = Color.WHITE)
