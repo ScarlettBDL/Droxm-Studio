@@ -254,6 +254,16 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                     rotationZ = clip.turn * 90f
                     translationX = tx * boxW.toPx() / 2
                 }
+                // La inclinación 3D va por fuera de todo lo del video, como al exportar.
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    val tilt = vm.project.tiltAt(clip, vm.playhead)
+                    rotationX = tilt.x
+                    rotationY = tilt.y
+                    scaleX = tilt.scale
+                    scaleY = tilt.scale
+                    cameraDistance = FOCAL * size.width / 72f
+                    this.clip = !tilt.flat
+                }, contentAlignment = Alignment.Center) {
                 // Los efectos de movimiento afectan al cuadro entero, igual que al exportar.
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     val g = vm.project.geomAt(vm.playhead)
@@ -288,6 +298,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                             },
                         )
                     }
+                }
                 }
                 }
                 }

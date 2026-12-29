@@ -122,7 +122,7 @@ enum class Motion(val label: String) {
         PAN_RIGHT -> 1.3f to (-0.28f + 0.56f * p)
     }
 }
-enum class Anim(val label: String) { NONE("Nada"), POP("Pop"), BOUNCE("Rebote"), SHAKE("Temblar"), FADE("Fundido"), ZOOM("Zoom"), UP("Subir"), FALL("Caer"), SIDE("Deslizar"), SPIN("Girar"), TYPE("Máquina") }
+enum class Anim(val label: String) { NONE("Nada"), POP("Pop"), BOUNCE("Rebote"), SHAKE("Temblar"), FADE("Fundido"), ZOOM("Zoom"), UP("Subir"), FALL("Caer"), SIDE("Deslizar"), SPIN("Girar"), TYPE("Máquina"), FLIP("Voltear 3D"), ROLL("Rodar 3D") }
 enum class Font(val label: String, val family: String) { SANS("Normal", "sans-serif"), SERIF("Serif", "serif"), MONO("Mono", "monospace"), HAND("Manuscrita", "cursive"), COND("Angosta", "sans-serif-condensed") }
 enum class Fx(val label: String) { NONE("Ninguno"), SHADOW("Sombra"), GLOW("Brillo"), OUTLINE("Borde"), BOX("Fondo") }
 /** Plantillas de subtítulos. */
@@ -153,6 +153,8 @@ data class Clip(
     val filterAmount: Float = 1f, val exposure: Float = 0f, val temp: Float = 0f, val tint: Float = 0f,
     /** Encuadre: acercamiento, corrimiento (fracción de la pantalla) y giro libre en grados. */
     val zoom: Float = 1f, val panX: Float = 0f, val panY: Float = 0f, val angle: Float = 0f,
+    /** Inclinación 3D del video, en grados. */
+    val tiltX: Float = 0f, val tiltY: Float = 0f,
 ) {
     /** Milisegundos del archivo original para un punto a [at] ms del inicio del clip. */
     fun sourceMs(at: Long) = trimMs + (at * speed).toLong()
@@ -227,6 +229,11 @@ data class Layer(
     val wide: Float = 1f, val tall: Float = 1f, val corner: Float = -1f,
     /** Texto: alineación, interlineado y fuente importada (ruta del archivo). */
     val align: Align = Align.CENTER, val spacing: Float = 1f, val fontUri: String = "",
+    /** 3D: inclinación (animable), volumen (0..1) y su color (0 = el de la capa oscurecido). */
+    val tiltX: Prop = Prop(0f), val tiltY: Prop = Prop(0f),
+    val depth: Float = 0f, val depthColor: Int = 0,
+    /** Animación 3D continua, cuánto se mueve y a qué velocidad (también la de los efectos 3D de video). */
+    val spin: Spin = Spin.NONE, val spinAmount: Float = 0.6f, val rate: Float = 1f,
 ) {
     /** Multiplicador de volumen [local] ms después del inicio de la capa. */
     fun fadeGain(local: Long): Float {
@@ -239,14 +246,14 @@ data class Layer(
     val endMs get() = startMs + durMs
     fun visibleAt(t: Long) = !hidden && kind != Kind.AUDIO && t >= startMs && t < endMs
 
-    private val props get() = listOf(x, y, scale, rotation, alpha)
+    private val props get() = listOf(x, y, scale, rotation, alpha, tiltX, tiltY)
     val keyTimes get() = props.flatMap { p -> p.keys.map { it.t } }.distinct().sorted()
     fun hasKey(t: Long) = props.any { it.keyAt(t) != null }
     fun segmentAt(t: Long) = props.firstNotNullOfOrNull { it.segment(t) }
     fun easeAt(t: Long) = segmentAt(t)?.ease
 
     fun mapProps(f: (Prop) -> Prop) =
-        copy(x = f(x), y = f(y), scale = f(scale), rotation = f(rotation), alpha = f(alpha))
+        copy(x = f(x), y = f(y), scale = f(scale), rotation = f(rotation), alpha = f(alpha), tiltX = f(tiltX), tiltY = f(tiltY))
 }
 
 enum class Ratio(val label: String, val w: Int, val h: Int) {
@@ -282,6 +289,7 @@ data class Project(
                 .put("temp", c.temp.toDouble()).put("tint", c.tint.toDouble())
                 .put("zoom", c.zoom.toDouble()).put("panx", c.panX.toDouble())
                 .put("pany", c.panY.toDouble()).put("angle", c.angle.toDouble())
+                .put("tiltx", c.tiltX.toDouble()).put("tilty", c.tiltY.toDouble())
         }))
         .put("layers", JSONArray(layers.map { it.json() }))
         .toString()
@@ -302,7 +310,8 @@ data class Project(
                         it.optDouble("famount", 1.0).toFloat(), it.optDouble("expo", 0.0).toFloat(),
                         it.optDouble("temp", 0.0).toFloat(), it.optDouble("tint", 0.0).toFloat(),
                         it.optDouble("zoom", 1.0).toFloat(), it.optDouble("panx", 0.0).toFloat(),
-                        it.optDouble("pany", 0.0).toFloat(), it.optDouble("angle", 0.0).toFloat())
+                        it.optDouble("pany", 0.0).toFloat(), it.optDouble("angle", 0.0).toFloat(),
+                        it.optDouble("tiltx", 0.0).toFloat(), it.optDouble("tilty", 0.0).toFloat())
                 },
                 layers = o.getJSONArray("layers").objects().map { layer(it) },
                 ratio = Ratio.valueOf(o.getString("ratio")),
@@ -327,6 +336,8 @@ data class Project(
             .put("chroma", chroma).put("beats", JSONArray(beats))
             .put("wide", wide.toDouble()).put("tall", tall.toDouble()).put("corner", corner.toDouble())
             .put("align", align.name).put("spacing", spacing.toDouble()).put("fontUri", fontUri)
+            .put("tx", tiltX.json()).put("ty", tiltY.json()).put("depth", depth.toDouble()).put("depthColor", depthColor)
+            .put("spin", spin.name).put("spinAmount", spinAmount.toDouble()).put("rate", rate.toDouble())
 
         private fun JSONObject.arrays(key: String) =
             optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONArray(it) } }.orEmpty()
@@ -351,6 +362,10 @@ data class Project(
             wide = o.optDouble("wide", 1.0).toFloat(), tall = o.optDouble("tall", 1.0).toFloat(),
             corner = o.optDouble("corner", -1.0).toFloat(), align = o.enum("align", Align.CENTER),
             spacing = o.optDouble("spacing", 1.0).toFloat(), fontUri = o.optString("fontUri"),
+            tiltX = o.optJSONObject("tx")?.let { prop(it) } ?: Prop(0f), tiltY = o.optJSONObject("ty")?.let { prop(it) } ?: Prop(0f),
+            depth = o.optDouble("depth", 0.0).toFloat(), depthColor = o.optInt("depthColor"),
+            spin = o.enum("spin", Spin.NONE), spinAmount = o.optDouble("spinAmount", 0.6).toFloat(),
+            rate = o.optDouble("rate", 1.0).toFloat(),
             beats = o.optJSONArray("beats")?.let { a -> (0 until a.length()).map { a.getLong(it) } }.orEmpty(),
         )
 

@@ -232,6 +232,7 @@ private fun Dock(vm: EditorViewModel) {
                             "Agrupar" -> if (vm.multi == null) vm.startMulti() else vm.panel = "Agrupar"
                             // Estas actúan sobre el clip que está bajo el cursor.
                             "Filtros", "Transición", "Ajustes" -> vm.openOnClip(tool.label)
+                            "3D" -> if (vm.targets.isEmpty()) vm.openOnClip(tool.label) else vm.panel = tool.label
                             else -> vm.panel = tool.label
                         }
                     }, Arrangement.Center, Alignment.CenterHorizontally) {
@@ -293,26 +294,27 @@ private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
     val delete = item("Borrar", Icons.Rounded.Delete)
     val more = item("Más", Icons.Rounded.MoreHoriz)
     val effects = item("Efectos", Icons.Rounded.AutoFixHigh)
+    val space = item("3D", Icons.Rounded.ViewInAr)
     val volume = item("Volumen", Icons.Rounded.VolumeUp)
     val layer = vm.selectedLayer
     val clip = vm.selectedClip
     val end = listOf(copy, group, more, delete)
     return when {
-        vm.multi != null -> listOf(anim, style, transform, group, more)
+        vm.multi != null -> listOf(anim, style, space, transform, group, more)
         clip != null -> listOfNotNull(split,
             if (clip.isImage) null else item("Velocidad", Icons.Rounded.Speed),
             if (clip.isImage) null else volume,
-            anim, transform, effects, item("Filtros", Icons.Rounded.FilterVintage), item("Ajustes", Icons.Rounded.Tune),
+            anim, space, transform, effects, item("Filtros", Icons.Rounded.FilterVintage), item("Ajustes", Icons.Rounded.Tune),
             item("Transición", Icons.Rounded.Compare), copy, more, delete)
         layer?.kind == Kind.AUDIO -> listOf(split, volume, item("Fundido", Icons.Rounded.GraphicEq), copy, more, delete)
         layer?.kind == Kind.FX -> listOf(split, item("Intensidad", Icons.Rounded.Tune), copy, more, delete)
         layer?.kind == Kind.SUBS -> listOf(item("Plantilla", Icons.Rounded.AutoAwesome),
-            item("Palabras", Icons.Rounded.Edit), transform, curves, split) + end
+            item("Palabras", Icons.Rounded.Edit), space, transform, curves, split) + end
         layer?.kind == Kind.IMAGE || layer?.kind == Kind.VIDEO ->
-            listOf(style, item("Croma", Icons.Rounded.Colorize), anim, transform, curves, split) + end
-        layer != null -> listOf(style, anim, transform, curves, split) + end
+            listOf(style, space, item("Croma", Icons.Rounded.Colorize), anim, transform, curves, split) + end
+        layer != null -> listOf(style, space, anim, transform, curves, split) + end
         else -> listOf(item("Medios", Icons.Rounded.Image), item("Audio", Icons.Rounded.MusicNote),
-            item("Texto", Icons.Rounded.TextFields), item("Stickers", Icons.Rounded.StarOutline), effects,
+            item("Texto", Icons.Rounded.TextFields), item("Stickers", Icons.Rounded.StarOutline), effects, space,
             item("Filtros", Icons.Rounded.FilterVintage), item("Transición", Icons.Rounded.Compare),
             item("Ajustes", Icons.Rounded.Tune), item("Subtítulos", Icons.Rounded.Subtitles),
             item("Capas", Icons.Rounded.Layers), item("Vectores", Icons.Rounded.Draw),

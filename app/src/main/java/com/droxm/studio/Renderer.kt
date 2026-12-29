@@ -142,6 +142,8 @@ class Renderer(private val context: Context) {
         var turn = l.rotation.at(local)
         var alpha = l.alpha.at(local) * opacity
         var typed = 1f
+        var flipX = 0f
+        var flipY = 0f
 
         val span = minOf(ANIM_MS, l.durMs / 2).coerceAtLeast(1)
         fun animate(anim: Anim, progress: Float, entry: Boolean) {
@@ -155,6 +157,8 @@ class Renderer(private val context: Context) {
                 Anim.FALL -> { y += (1 - p) * (if (entry) -0.2f else 0.2f); alpha *= p }
                 Anim.SIDE -> { x -= (1 - p) * 0.4f; alpha *= p }
                 Anim.SPIN -> { turn -= (1 - p) * 180; s *= p.coerceAtLeast(0.01f) }
+                Anim.FLIP -> { flipY += (1 - p) * (if (entry) -100f else 100f); alpha *= (progress * 3).coerceIn(0f, 1f) }
+                Anim.ROLL -> { flipX += (1 - p) * (if (entry) -100f else 100f); alpha *= (progress * 3).coerceIn(0f, 1f) }
                 Anim.POP -> { s *= (progress + sin(progress * Math.PI.toFloat()) * 0.3f).coerceAtLeast(0.01f); alpha *= p }
                 Anim.BOUNCE -> {
                     y += (1 - Ease.BOUNCE.apply(progress)) * (if (entry) -0.25f else 0.25f)
@@ -167,14 +171,17 @@ class Renderer(private val context: Context) {
         animate(l.animIn, local / span.toFloat(), true)
         animate(l.animOut, (l.durMs - local) / span.toFloat(), false)
 
+        val base = l.tiltAt(local)
+        val tilt = base.copy(x = base.x + flipX, y = base.y + flipY)
+
+        fun content() {
         paint.reset()
         paint.flags = Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG
         paint.color = l.color
         paint.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
+        // Las copias del volumen se pintan de un solo color.
+        paint.colorFilter = shade
 
-        canvas.save()
-        canvas.translate(x * w, y * h)
-        canvas.rotate(turn)
         when (l.kind) {
             Kind.TEXT -> drawText(canvas, w * 0.09f * s, l, typed)
             Kind.IMAGE, Kind.VIDEO -> drawImage(canvas, w * 0.25f * s, l, local)
@@ -198,8 +205,43 @@ class Renderer(private val context: Context) {
                 if (l.fx == Fx.OUTLINE) outline(r * 0.08f) { canvas.drawPath(path, paint) }
             }
         }
+        }
+
+        canvas.save()
+        canvas.translate(x * w, (y + tilt.lift) * h)
+        val thick = l.depth.coerceIn(0f, 1f) * w * 0.12f * s.coerceAtMost(3f)
+        if (thick <= 0f && tilt.flat) {
+            canvas.rotate(turn)
+            content()
+        } else {
+            // Volumen: copias del mismo contenido, cada vez más atrás, dibujadas de la más lejana a la más cercana.
+            val steps = if (thick <= 0f) 0 else (thick / 2f).toInt().coerceIn(1, 24)
+            val dark = PorterDuffColorFilter(
+                if (l.depthColor != 0) l.depthColor else darker(l.color), PorterDuff.Mode.SRC_IN)
+            val outer = shade
+            for (i in 0..steps) {
+                // De frente, la cara es la copia 0; de espaldas, la más profunda pasa adelante.
+                val k = if (tilt.facing) steps - i else i
+                val face = i == steps
+                val z = if (steps == 0) 0f else thick * k / steps
+                shade = if (face) outer else outer ?: dark
+                canvas.save()
+                // Un corrimiento fijo deja ver el canto aunque la capa esté de frente.
+                canvas.translate(z * 0.45f, z * 0.45f)
+                canvas.concat(tiltMatrix(tilt, w, z))
+                canvas.rotate(turn)
+                content()
+                canvas.restore()
+            }
+            shade = outer
+        }
         canvas.restore()
     }
+
+    private var shade: ColorFilter? = null
+
+    private fun darker(color: Int) = Color.rgb(
+        (Color.red(color) * 0.45f).toInt(), (Color.green(color) * 0.45f).toInt(), (Color.blue(color) * 0.45f).toInt())
 
     private fun style(l: Layer, size: Float) {
         when (l.fx) {

@@ -389,8 +389,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val (zoom, shift) = c.motion.at(((t - begin) / c.durMs.toFloat()).coerceIn(0f, 1f))
         val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
         p.colorAt(c, t)?.let { paint.colorFilter = android.graphics.ColorMatrixColorFilter(it) }
+        val tilt = p.tiltAt(c, t)
         canvas.save()
-        canvas.translate(width / 2 + g.dx * width, height / 2 + g.dy * height)
+        canvas.translate(width / 2, height / 2)
+        if (!tilt.flat || tilt.scale != 1f) {
+            canvas.concat(tiltMatrix(tilt, width))
+            canvas.scale(tilt.scale, tilt.scale)
+            canvas.clipRect(-width / 2, -height / 2, width / 2, height / 2)
+        }
+        canvas.translate(g.dx * width, g.dy * height)
         canvas.rotate(g.turn)
         canvas.scale(g.scale, g.scale)
         canvas.translate(c.panX * width, c.panY * height)
@@ -644,7 +651,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         editLayer {
             // La capa se queda como se ve ahora.
             it.copy(x = Prop(l.x.at(t)), y = Prop(l.y.at(t)), scale = Prop(l.scale.at(t)),
-                rotation = Prop(l.rotation.at(t)), alpha = Prop(l.alpha.at(t)))
+                rotation = Prop(l.rotation.at(t)), alpha = Prop(l.alpha.at(t)),
+                tiltX = Prop(l.tiltX.at(t)), tiltY = Prop(l.tiltY.at(t)))
         }
     }
 

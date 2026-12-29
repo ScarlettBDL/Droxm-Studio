@@ -176,8 +176,10 @@ fun PanelContent(
         }
         "Audio" -> AudioPanel(vm, picker, onClose)
         "Efectos" -> EffectsPanel(vm)
+        "3D" -> ThreeDPanel(vm)
         "Intensidad" -> vm.selectedLayer?.let { l ->
             Setting(vm, "Intensidad", l.amount, 0.1f..1f) { v -> vm.editLayer { it.copy(amount = v) } }
+            if (l.videoFx.group == "3D") Setting(vm, "Rapidez", l.rate, 0.2f..3f) { v -> vm.editLayer { it.copy(rate = v) } }
             Label("Cambiar efecto")
             Chips(VideoFx.entries, l.videoFx, { it.label }) { f -> vm.apply { it.copy(videoFx = f) } }
         }
@@ -346,6 +348,45 @@ private fun Animations(vm: EditorViewModel) {
     Chips(anims, l.animOut, { it.label }) { a -> vm.setAnim(a, false) }
     TextButton(onClick = vm::playLayer) { Text("Ver completa") }
 }
+
+/** Inclinación, volumen y animaciones 3D de las capas marcadas o del video elegido. */
+@Composable
+private fun ThreeDPanel(vm: EditorViewModel) {
+    val c = vm.selectedClip
+    if (c != null) {
+        Setting(vm, "Inclinar ↕", c.tiltX, -60f..60f) { v -> vm.editClip { it.copy(tiltX = v) } }
+        Setting(vm, "Inclinar ↔", c.tiltY, -60f..60f) { v -> vm.editClip { it.copy(tiltY = v) } }
+        Big("Quitar inclinación", false) { vm.snapshot(); vm.editClip { it.copy(tiltX = 0f, tiltY = 0f) } }
+        Label("Efectos 3D animados (se configuran en Intensidad)")
+        Cards(VideoFx.entries.filter { it.group == "3D" }, null, { it.label }, { Icons.Rounded.ViewInAr }) { vm.addFx(it) }
+        return
+    }
+    if (Hint(vm)) return
+    val first = vm.targets.first()
+    val t = (vm.playhead - first.startMs).coerceIn(0, first.durMs)
+    fun set(f: (Layer, Long) -> Layer) = vm.editLayer { f(it, (vm.playhead - it.startMs).coerceIn(0, it.durMs)) }
+    Setting(vm, "Inclinar ↕", first.tiltX.at(t), -75f..75f) { v -> set { it, at -> it.copy(tiltX = it.tiltX.with(at, v)) } }
+    Setting(vm, "Inclinar ↔", first.tiltY.at(t), -75f..75f) { v -> set { it, at -> it.copy(tiltY = it.tiltY.with(at, v)) } }
+    Setting(vm, "Grosor", first.depth, 0f..1f) { v -> set { it, _ -> it.copy(depth = v) } }
+    if (first.depth > 0f) {
+        Label("Color del canto")
+        Chips(DEPTH_COLORS.map { it.second }, first.depthColor, { color -> DEPTH_COLORS.first { it.second == color }.first }) { color ->
+            vm.apply { it.copy(depthColor = color) }
+        }
+    }
+    Label("Movimiento 3D")
+    Chips(Spin.entries, first.spin, { it.label }) { s -> vm.apply { it.copy(spin = s) } }
+    if (first.spin == Spin.SWING || first.spin == Spin.FLOAT)
+        Setting(vm, "Cuánto", first.spinAmount, 0.1f..1f) { v -> set { it, _ -> it.copy(spinAmount = v) } }
+    if (first.spin != Spin.NONE) Setting(vm, "Rapidez", first.rate, 0.2f..3f) { v -> set { it, _ -> it.copy(rate = v) } }
+    Big("Quitar 3D", false) {
+        vm.apply { it.copy(tiltX = Prop(0f), tiltY = Prop(0f), depth = 0f, spin = Spin.NONE) }
+    }
+}
+
+private val DEPTH_COLORS = listOf(
+    "Automático" to 0, "Negro" to 0xFF000000.toInt(), "Blanco" to 0xFFFFFFFF.toInt(),
+    "Violeta" to 0xFF5B3FD6.toInt(), "Rosa" to 0xFFD9368B.toInt(), "Oro" to 0xFFB8860B.toInt())
 
 /** Tamaño, giro y opacidad. Con varias marcadas se aplica a todas. */
 @Composable

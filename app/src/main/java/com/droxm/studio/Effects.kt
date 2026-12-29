@@ -12,7 +12,9 @@ enum class VideoFx(val label: String, val group: String) {
     PULSE("Latido", "Movimiento"), SWING("Balanceo", "Movimiento"), SPIN("Giro", "Movimiento"),
     FLASH("Flash", "Luz"), SPARK("Destellos", "Luz"), LEAK("Fuga de luz", "Luz"), VIGNETTE("Viñeta", "Luz"),
     GLITCH("Glitch", "Retro"), VHS("VHS", "Retro"), GRAIN("Grano", "Retro"), SCAN("Líneas", "Retro"), CINEMA("Cine", "Retro"),
-    INVERT("Invertir", "Color"), DUOTONE("Duotono", "Color"), MONO("B/N", "Color"), RAINBOW("Arcoíris", "Color");
+    INVERT("Invertir", "Color"), DUOTONE("Duotono", "Color"), MONO("B/N", "Color"), RAINBOW("Arcoíris", "Color"),
+    FLIP3D("Giro 3D", "3D"), ROLL3D("Voltereta 3D", "3D"), SWING3D("Vaivén 3D", "3D"), FLOAT3D("Flotar 3D", "3D"),
+    TILT3D("Piso 3D", "3D"), DOOR3D("Entrada 3D", "3D");
 }
 
 /** Márgenes (fracción de la pantalla) que tapan los botones de TikTok y Reels. */

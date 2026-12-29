@@ -201,6 +201,13 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
                     }
                 })
             }
+            if (p.uses3d(c, begin, begin + c.durMs)) {
+                var first = Long.MIN_VALUE
+                video.add(TiltEffect { us ->
+                    if (first == Long.MIN_VALUE) first = us
+                    p.tiltAt(c, begin + (us - first) / 1000)
+                })
+            }
             if (needsOverlay(p, i)) video.add(OverlayEffect(listOf<TextureOverlay>(
                 LayersOverlay(renderer, p, p.clipStart(i), width, height))))
             // Solo puede bajar los cuadros por segundo de un video, no inventarlos.

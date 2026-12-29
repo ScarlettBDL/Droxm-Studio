@@ -604,4 +604,91 @@ class UiTest {
         assertTrue("Falló la exportación: $last", last.getBoolean("ok"))
         assertTrue(last.getString("file").endsWith(".mp4"))
     }
+
+    /** 3D: la vista previa, el cuadro suelto y el video exportado inclinan para el mismo lado. */
+    @Test
+    fun tresD() {
+        val file = File(context.cacheDir, "azul.png")
+        val plain = Bitmap.createBitmap(720, 1280, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(20, 90, 140)) }
+        file.outputStream().use { plain.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val photo = Uri.fromFile(file).toString()
+        fun blue(r: Int, g: Int, b: Int) = b > 90 && r < 80
+        fun blue(c: Int) = blue(Color.red(c), Color.green(c), Color.blue(c))
+
+        // Con el lado derecho alejado, la derecha queda negra; con la parte de arriba alejada, arriba.
+        val sideways = Clip(1, photo, true, 600_000, 0, 1000, 720, 1280, tiltY = 60f)
+        val back = Clip(2, photo, true, 600_000, 0, 1000, 720, 1280, tiltX = 60f)
+        fun check(where: String, side: Bitmap, floor: Bitmap) {
+            assertTrue("$where: izquierda", blue(side.getPixel(side.width * 3 / 10, side.height / 2)))
+            assertFalse("$where: derecha", blue(side.getPixel(side.width * 85 / 100, side.height / 2)))
+            assertFalse("$where: arriba", blue(floor.getPixel(floor.width / 2, floor.height * 2 / 10)))
+            assertTrue("$where: abajo", blue(floor.getPixel(floor.width / 2, floor.height * 8 / 10)))
+        }
+
+        lateinit var vm: EditorViewModel
+        instrumentation.runOnMainSync { vm = EditorViewModel(context.applicationContext as android.app.Application) }
+        val project = Project(listOf(sideways, back))
+        check("Cuadro", vm.frame(project, 500), vm.frame(project, 1500))
+
+        // Capas con volumen y movimiento, y todos los efectos 3D: se tiene que poder exportar.
+        val text = Layer(10, Kind.TEXT, 0, 2000, text = "3D", color = Color.YELLOW, depth = 1f,
+            tiltY = Prop(35f), spin = Spin.FLOAT, animIn = Anim.FLIP, animOut = Anim.ROLL)
+        val card = Layer(11, Kind.IMAGE, 0, 2000, uri = photo, depth = 0.5f, spin = Spin.SPIN_Y, y = Prop(0.75f))
+        val effects = VideoFx.entries.filter { it.group == "3D" }
+            .mapIndexed { i, f -> Layer(20L + i, Kind.FX, 2000L + i * 300, 300, videoFx = f) }
+        val clips = listOf(sideways, back, Clip(3, photo, true, 600_000, 0, 2000, 720, 1280))
+        val done = CountDownLatch(1)
+        var error: String? = null
+        instrumentation.runOnMainSync {
+            Exporter(context, Renderer(context)).start(Project(clips, listOf(text, card) + effects), false) { error = it; done.countDown() }
+        }
+        assertTrue(done.await(240, TimeUnit.SECONDS))
+        assertNull(error)
+
+        // El video exportado sin capas, para mirar los píxeles.
+        val flat = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            Exporter(context, Renderer(context)).start(project, false) { error = it; flat.countDown() }
+        }
+        assertTrue(flat.await(240, TimeUnit.SECONDS))
+        assertNull(error)
+        val movies = android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        context.contentResolver.query(movies, arrayOf("_id"), null, null, "_id DESC")!!.use { c ->
+            assertTrue(c.moveToFirst())
+            val r = android.media.MediaMetadataRetriever()
+            r.setDataSource(context, android.content.ContentUris.withAppendedId(movies, c.getLong(0)))
+            val closest = android.media.MediaMetadataRetriever.OPTION_CLOSEST
+            check("Exportado", r.getFrameAtTime(500_000, closest)!!, r.getFrameAtTime(1_500_000, closest)!!)
+            r.release()
+        }
+
+        // La IA puede pedir lo mismo por MCP.
+        val tools = McpTools(vm, File(context.filesDir, "frames"))
+        fun say(name: String, args: String) = tools.call(name, org.json.JSONObject(args)).getJSONObject(0).getString("text")
+        say("create_project", """{"name":"3D por IA"}""")
+        say("add_background", """{"color":"#145A8C"}""")
+        say("add_text", """{"text":"Hola","depth":0.8,"depth_color":"#FF0000","tilt_y":30,"anim_3d":"SWING","speed_3d":2}""")
+        say("add_effect", """{"effect":"FLOAT3D","speed":1.5}""")
+        val made = org.json.JSONObject(say("get_project", "{}"))
+        val layer = made.getJSONArray("layers").getJSONObject(0)
+        assertEquals("SWING", layer.getString("anim_3d"))
+        assertEquals(30.0, layer.getDouble("tilt_y"), 0.01)
+        say("edit_clip", """{"id":${made.getJSONArray("clips").getJSONObject(0).getLong("id")},"tilt_x":25}""")
+        assertTrue(say("get_project", "{}").contains("\"tilt_x\":25"))
+
+        // La vista previa en pantalla, con los mismos dos clips.
+        File(context.filesDir, "projects").deleteRecursively()
+        Store(context).save(Entry(Info(9, "Prueba 3D"), Project(listOf(sideways))))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.onNodeWithText("Prueba 3D").performClick()
+            rule.waitForIdle()
+            Thread.sleep(1500)
+            shot("30-video-inclinado")
+            assertTrue("Vista previa: izquierda", previewHas(0.32f, 0.5f, ::blue))
+            assertFalse("Vista previa: derecha", previewHas(0.87f, 0.5f, ::blue))
+            rule.onNodeWithText("3D").performScrollTo().performClick()
+            rule.onNodeWithText("Piso 3D").performScrollTo()
+            shot("31-panel-3d")
+        }
+    }
 }

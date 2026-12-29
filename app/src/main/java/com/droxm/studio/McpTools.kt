@@ -70,6 +70,7 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                     .put("volume", c.volume.toDouble()).put("filter", c.filter.name).put("transition", c.transition.name)
                     .put("motion", c.motion.name).put("zoom", c.zoom.toDouble()).put("pan_x", c.panX.toDouble())
                     .put("pan_y", c.panY.toDouble()).put("angle", c.angle.toDouble()).put("trim", secs(c.trimMs))
+                    .put("tilt_x", c.tiltX.toDouble()).put("tilt_y", c.tiltY.toDouble())
                     .also { at += c.durMs }
             }))
             .put("layers", JSONArray(p.layers.map { l ->
@@ -80,10 +81,13 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                         if (l.kind == Kind.AUDIO) it.put("volume", l.volume.toDouble()).put("trim", secs(l.trimMs))
                             .put("fade_in", secs(l.fadeInMs)).put("fade_out", secs(l.fadeOutMs))
                         if (l.kind == Kind.GROUP) it.put("children", l.children.size)
-                        val keys = (l.x.keys + l.y.keys + l.scale.keys + l.rotation.keys + l.alpha.keys).map { k -> k.t }
+                        val keys = (l.x.keys + l.y.keys + l.scale.keys + l.rotation.keys + l.alpha.keys + l.tiltX.keys + l.tiltY.keys).map { k -> k.t }
                         if (keys.isNotEmpty()) it.put("keyframes", JSONArray(keys.distinct().sorted().map { t -> secs(l.startMs + t) }))
                         if (l.kind == Kind.TEXT) it.put("text", l.text)
                         if (l.kind == Kind.FX) it.put("effect", l.videoFx.name)
+                        if (l.tiltX.base != 0f || l.tiltY.base != 0f) it.put("tilt_x", l.tiltX.base.toDouble()).put("tilt_y", l.tiltY.base.toDouble())
+                        if (l.depth > 0f) it.put("depth", l.depth.toDouble())
+                        if (l.spin != Spin.NONE) it.put("anim_3d", l.spin.name)
                         if (l.beats.isNotEmpty()) it.put("beats", JSONArray(l.beats.map { b -> secs(l.startMs + b - l.trimMs) }))
                     }
             }))
@@ -115,6 +119,11 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
         Arg("line_spacing", "number", "Interlineado, 1 es normal"),
         Arg("anim_in", "string", names(Anim.entries)), Arg("anim_out", "string", names(Anim.entries)))
 
+    private val threeArgs = listOf(Arg("tilt_x", "number", "3D: inclinación en grados, positivo aleja la parte de arriba"),
+        Arg("tilt_y", "number", "3D: positivo aleja el lado derecho"), Arg("depth", "number", "Volumen (extrusión) 0 a 1"),
+        Arg("depth_color", "string", "#RRGGBB del canto, o AUTO"), Arg("anim_3d", "string", names(Spin.entries)),
+        Arg("anim_3d_amount", "number", "Cuánto se mueve SWING y FLOAT, 0.1 a 1"), Arg("speed_3d", "number", "Velocidad del movimiento 3D, 0.2 a 3"))
+
     private fun fontPath(name: String): String = fontsDir(context).listFiles()?.find { it.nameWithoutExtension == name }?.absolutePath
         ?: error("No existe la fuente $name: usá list_fonts o import_font")
 
@@ -136,6 +145,14 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
         fontUri = if (a.has("font_name")) fontPath(a.getString("font_name")) else if (a.has("font")) "" else fontUri,
         animIn = a.pick("anim_in", animIn),
         animOut = a.pick("anim_out", animOut),
+        tiltX = if (a.has("tilt_x")) Prop(a.number("tilt_x", 0f, -360f..360f)) else tiltX,
+        tiltY = if (a.has("tilt_y")) Prop(a.number("tilt_y", 0f, -360f..360f)) else tiltY,
+        depth = a.number("depth", depth, 0f..1f),
+        depthColor = if (!a.has("depth_color")) depthColor else if (a.getString("depth_color").equals("AUTO", true)) 0
+            else JSONObject().put("color", a.getString("depth_color")).color(0),
+        spin = a.pick("anim_3d", spin),
+        spinAmount = a.number("anim_3d_amount", spinAmount, 0.1f..1f),
+        rate = a.number("speed_3d", rate, 0.2f..3f),
         font = a.pick("font", font),
         fx = a.pick("style", fx),
     )
@@ -175,12 +192,12 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
             JSONArray().put(JSONObject().put("type", "image").put("mimeType", "image/jpeg")
                 .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
         },
-        Tool("add_text", "Agrega un texto (\\n separa líneas)", listOf(Arg("text", "string", "El texto", true)) + timing + look + textArgs) { a ->
+        Tool("add_text", "Agrega un texto (\\n separa líneas)", listOf(Arg("text", "string", "El texto", true)) + timing + look + textArgs + threeArgs) { a ->
             edit { addLayer(Layer(vm.nextId(), Kind.TEXT, a.start(), 3000, text = a.getString("text").take(500)).with(a)) }
         },
         Tool("add_shape", "Agrega una figura o un marco de celular (PHONE)",
             listOf(Arg("shape", "string", "RECT, CIRCLE, TRIANGLE, STAR, HEART, ARROW o PHONE", true),
-                Arg("screen", "string", "Solo PHONE: id de una imagen de la galería para la pantalla")) + timing + look + shapeArgs) { a ->
+                Arg("screen", "string", "Solo PHONE: id de una imagen de la galería para la pantalla")) + timing + look + shapeArgs + threeArgs) { a ->
             edit {
                 val kind = a.pick("shape", Kind.RECT)
                 require(kind in listOf(Kind.RECT, Kind.CIRCLE, Kind.TRIANGLE, Kind.STAR, Kind.HEART, Kind.ARROW, Kind.PHONE)) { "shape no válida" }
@@ -190,7 +207,7 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
             }
         },
         Tool("add_image", "Superpone una imagen mandada en base64 (PNG o JPG)",
-            listOf(Arg("data", "string", "La imagen en base64", true)) + timing + look) { a ->
+            listOf(Arg("data", "string", "La imagen en base64", true)) + timing + look + threeArgs) { a ->
             val bytes = Base64.decode(a.getString("data").substringAfter("base64,"), Base64.DEFAULT)
             require(BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) { "Eso no es una imagen" }
             edit {
@@ -211,14 +228,16 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                 "Fondo agregado con id ${vm.project.clips.last().id}"
             }
         },
-        Tool("add_effect", "Agrega un efecto de video como capa",
-            listOf(Arg("effect", "string", names(VideoFx.entries), true), Arg("amount", "number", "Intensidad de 0.1 a 1")) + timing) { a ->
+        Tool("add_effect", "Agrega un efecto de video como capa (los que terminan en 3D inclinan o giran el video en perspectiva)",
+            listOf(Arg("effect", "string", names(VideoFx.entries), true), Arg("amount", "number", "Intensidad de 0.1 a 1"),
+                Arg("speed", "number", "Velocidad de los efectos 3D, 0.2 a 3")) + timing) { a ->
             edit {
                 require(vm.project.clips.isNotEmpty()) { "Primero hace falta una foto o un video" }
                 require(a.has("effect")) { "Falta effect" }
                 val start = a.start()
                 addLayer(Layer(vm.nextId(), Kind.FX, start, a.ms("duration", 2500).coerceAtLeast(100),
-                    videoFx = a.pick("effect", VideoFx.SHAKE), amount = a.number("amount", 0.7f, 0.1f..1f)))
+                    videoFx = a.pick("effect", VideoFx.SHAKE), amount = a.number("amount", 0.7f, 0.1f..1f),
+                    rate = a.number("speed", 1f, 0.2f..3f)))
             }
         },
         Tool("add_sound", "Agrega un sonido incluido",
@@ -238,7 +257,7 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                 Arg("fade_in", "number", "Audio: segundos de entrada suave"), Arg("fade_out", "number", "Audio: segundos de salida suave"),
                 Arg("hidden", "boolean", "Ocultar o silenciar"), Arg("locked", "boolean", "Bloquear"),
                 Arg("mask", "string", names(Mask.entries)), Arg("chroma", "string", "#RRGGBB que se vuelve transparente, o NONE")) +
-                timing + look + shapeArgs + textArgs) { a ->
+                timing + look + shapeArgs + textArgs + threeArgs) { a ->
             edit {
                 val id = a.getLong("id")
                 val layer = vm.project.layers.find { it.id == id } ?: error("No existe esa capa")
@@ -265,7 +284,8 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                 Arg("exposure", "number", "-1 a 1"), Arg("temperature", "number", "-1 a 1"), Arg("tint", "number", "-1 a 1"),
                 Arg("filter_amount", "number", "0 a 1"), Arg("zoom", "number", "Encuadre: 1 a 6 acerca (recorta); menos de 1 achica"),
                 Arg("pan_x", "number", "Corrimiento horizontal, fracción de pantalla"), Arg("pan_y", "number", "Corrimiento vertical"),
-                Arg("angle", "number", "Giro libre en grados"), Arg("turn", "integer", "Cuartos de vuelta 0 a 3"),
+                Arg("angle", "number", "Giro libre en grados"), Arg("tilt_x", "number", "3D: -60 a 60 grados, positivo aleja la parte de arriba"),
+                Arg("tilt_y", "number", "3D: -60 a 60, positivo aleja la derecha"), Arg("turn", "integer", "Cuartos de vuelta 0 a 3"),
                 Arg("mirror", "boolean", "Espejar"), Arg("trim", "number", "Segundo del archivo donde empieza (video)"))) { a ->
             edit {
                 val id = a.getLong("id")
@@ -283,6 +303,7 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                     tint = a.number("tint", c.tint, -1f..1f), filterAmount = a.number("filter_amount", c.filterAmount, 0f..1f),
                     zoom = a.number("zoom", c.zoom, 0.1f..6f), panX = a.number("pan_x", c.panX, -1f..1f),
                     panY = a.number("pan_y", c.panY, -1f..1f), angle = a.number("angle", c.angle, -360f..360f),
+                    tiltX = a.number("tilt_x", c.tiltX, -60f..60f), tiltY = a.number("tilt_y", c.tiltY, -60f..60f),
                     turn = if (a.has("turn")) a.getInt("turn").mod(4) else c.turn, mirror = a.optBoolean("mirror", c.mirror),
                     trimMs = if (a.has("trim") && !c.isImage) a.ms("trim", c.trimMs).coerceAtMost(c.srcMs - 100) else c.trimMs)
                     // Lo que dura no puede pasarse del archivo.
@@ -469,7 +490,8 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
         require(clear || (list != null && list.length() > 0)) { "Falta keys" }
         var new = if (clear) l.copy(x = l.x.copy(keys = emptyList()), y = l.y.copy(keys = emptyList()),
             scale = l.scale.copy(keys = emptyList()), rotation = l.rotation.copy(keys = emptyList()),
-            alpha = l.alpha.copy(keys = emptyList())) else l
+            alpha = l.alpha.copy(keys = emptyList()),
+            tiltX = l.tiltX.copy(keys = emptyList()), tiltY = l.tiltY.copy(keys = emptyList())) else l
         val entries = (0 until (list?.length() ?: 0)).map { list!!.getJSONObject(it) }
         fun prop(name: String, current: Prop, range: ClosedFloatingPointRange<Float>): Prop {
             val keys = entries.filter { it.has(name) }.map { k ->
@@ -483,7 +505,8 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
             return if (keys.isEmpty()) current else current.copy(keys = keys)
         }
         new = new.copy(x = prop("x", new.x, -1f..2f), y = prop("y", new.y, -1f..2f), scale = prop("scale", new.scale, 0f..10f),
-            rotation = prop("rotation", new.rotation, -3600f..3600f), alpha = prop("alpha", new.alpha, 0f..1f))
+            rotation = prop("rotation", new.rotation, -3600f..3600f), alpha = prop("alpha", new.alpha, 0f..1f),
+            tiltX = prop("tilt_x", new.tiltX, -3600f..3600f), tiltY = prop("tilt_y", new.tiltY, -3600f..3600f))
         swap(l.id) { new }
         return "Animación guardada"
     }
@@ -555,9 +578,9 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
         Tool("see_frames", "Una grilla con cuadros del video cada tanto, para revisar animaciones y transiciones",
             listOf(Arg("from", "number", "Segundo inicial"), Arg("to", "number", "Segundo final"),
                 Arg("step", "number", "Cada cuántos segundos (0.5). Máximo 24 cuadros"))) { a -> frames(a) },
-        Tool("set_keyframes", "Anima posición, tamaño, giro y opacidad de una capa. Reemplaza los keyframes de cada propiedad que mandes",
+        Tool("set_keyframes", "Anima posición, tamaño, giro, opacidad e inclinación 3D de una capa. Reemplaza los keyframes de cada propiedad que mandes",
             listOf(Arg("id", "integer", "Id de la capa", true),
-                Arg("keys", "array", "Objetos {time (segundo del video), x, y, scale, rotation, alpha, ease: " + names(Ease.entries) +
+                Arg("keys", "array", "Objetos {time (segundo del video), x, y, scale, rotation, alpha, tilt_x, tilt_y, ease: " + names(Ease.entries) +
                     ", bezier: [x1,y1,x2,y2]}. ease rige hasta el keyframe siguiente", false, "object"),
                 Arg("clear", "boolean", "Quitar antes toda la animación"))) { a -> edit { keyframes(a) } },
         Tool("batch", "Hace muchos cambios en una sola llamada y se deshacen juntos. Si uno falla, no queda ninguno",
