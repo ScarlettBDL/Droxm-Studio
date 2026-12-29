@@ -112,11 +112,11 @@ enum class Blend(val label: String, val mode: BlendMode?) {
     LIGHTEN("Aclarar", BlendMode.LIGHTEN), DIFFERENCE("Diferencia", BlendMode.DIFFERENCE), SOFT("Luz suave", BlendMode.SOFT_LIGHT)
 }
 
-/** Combinaciones listas de fondos. */
-val BACKDROP_PRESETS: List<Pair<String, List<Effect>>> = listOf(
+/** Combinaciones listas de fondos. Con lazy: armarlas al cargar el archivo se cruzaría con FxType. */
+val BACKDROP_PRESETS: List<Pair<String, List<Effect>>> by lazy { listOf(
     "Neón" to listOf(FxType.FLOOR.new().copy(color = 0xFFFF2BD6.toInt(), color2 = 0xFF12002B.toInt())),
     "Tecnológico" to listOf(FxType.RADIAL.new().copy(color = 0xFF0E4A6B.toInt(), color2 = 0xFF050A12.toInt()),
         FxType.PARTICLES.new().copy(color = 0xFF67E8F9.toInt())),
     "Minimalista" to listOf(FxType.RADIAL.new().copy(color = 0xFFF4F4F5.toInt(), color2 = 0xFFD4D4D8.toInt()),
         FxType.GRAIN_BG.new()),
-)
+) }
