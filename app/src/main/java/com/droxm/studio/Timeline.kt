@@ -43,6 +43,7 @@ private fun Kind.color() = when (this) {
     Kind.GROUP -> Color(0xFF3B4F7D)
     Kind.FX -> Color(0xFF6A4BD8)
     Kind.CAMERA -> Color(0xFF0E8A6A)
+    Kind.BACKDROP -> Color(0xFF8A3D6E)
     Kind.VIDEO -> Color(0xFF2B5C9E)
     else -> Color(0xFF7A5738)
 }
@@ -55,6 +56,7 @@ private fun Layer.label() = when (kind) {
     Kind.VIDEO -> "Video"
     Kind.PHONE -> "Celular"
     Kind.CAMERA -> "Cámara"
+    Kind.BACKDROP -> "Fondo"
     Kind.RECT -> "Cuadrado"
     Kind.CIRCLE -> "Círculo"
     Kind.TRIANGLE -> "Triángulo"
@@ -282,6 +284,7 @@ private fun Kind.icon() = when (this) {
     Kind.SUBS -> Icons.Rounded.Subtitles
     Kind.FX -> Icons.Rounded.AutoFixHigh
     Kind.CAMERA -> Icons.Rounded.Videocam
+    Kind.BACKDROP -> Icons.Rounded.Wallpaper
     Kind.PATH -> Icons.Rounded.Draw
     Kind.GROUP -> Icons.Rounded.Layers
     else -> Icons.Rounded.Category

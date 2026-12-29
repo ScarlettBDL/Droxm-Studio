@@ -28,7 +28,8 @@ private const val MAX_BODY = 12 * 1024 * 1024
  */
 class McpServer(private val token: String, private val handler: McpHandler, lan: Boolean = false, port: Int = 8765) {
     private val socket = ServerSocket(port, 8, if (lan) null else InetAddress.getByName("127.0.0.1"))
-    private val pool = Executors.newFixedThreadPool(3)
+    // Sin tope fijo: un túnel abre varias conexiones y alguna puede quedar esperando.
+    private val pool = Executors.newCachedThreadPool()
     val port get() = socket.localPort
 
     init {

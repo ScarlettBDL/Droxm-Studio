@@ -331,6 +331,35 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var tunnelUrl by mutableStateOf<String?>(null)
         private set
 
+    /** Si la dirección ya existe en internet: null mientras se averigua. Solo se comprueba la rápida. */
+    var tunnelReady by mutableStateOf<Boolean?>(null)
+        private set
+    private var tunnelCheck: Job? = null
+
+    private fun checkTunnel(url: String) {
+        tunnelCheck?.cancel()
+        tunnelReady = null
+        if (tunnelMode != TunnelMode.QUICK) { tunnelReady = true; return }
+        val host = url.removePrefix("https://")
+        tunnelCheck = viewModelScope.launch {
+            // Preguntar muy pronto deja guardado "no existe" durante un buen rato.
+            delay(20_000)
+            repeat(20) { attempt ->
+                if (attempt == 4) tunnelReady = false
+                val found = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val c = java.net.URL("https://dns.google/resolve?type=A&name=$host").openConnection()
+                        c.connectTimeout = 8000
+                        c.readTimeout = 8000
+                        org.json.JSONObject(c.getInputStream().bufferedReader().readText()).has("Answer")
+                    }.getOrDefault(false)
+                }
+                if (found) { tunnelReady = true; return@launch }
+                delay(20_000)
+            }
+        }
+    }
+
     /** Dirección fija: el modo elegido y los datos de la cuenta de cada uno, guardados en el celular. */
     var tunnelMode by mutableStateOf(TunnelMode.entries.find { it.name == prefs.getString("mode", null) } ?: TunnelMode.QUICK)
         private set
@@ -356,6 +385,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun setTunnel(on: Boolean) {
         if (!on) {
             tunnel.stop()
+            tunnelCheck?.cancel()
             tunnelUrl = null
             return
         }
@@ -364,7 +394,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         tunnelUrl = ""
         runCatching {
             tunnel.start(8765,
-                onUrl = { url -> viewModelScope.launch { if (tunnelUrl != null) tunnelUrl = url } },
+                onUrl = { url -> viewModelScope.launch { if (tunnelUrl != null) { tunnelUrl = url; checkTunnel(url) } } },
                 onEnd = { why -> viewModelScope.launch { tunnelUrl = null; message = "Se cortó el túnel: $why" } },
                 mode = tunnelMode, token = tunnelKey, host = tunnelHost)
         }.onFailure { tunnelUrl = null; tunnel.stop(); message = it.message ?: "No se pudo abrir el túnel" }
@@ -1146,6 +1176,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val clip = Clip(newId(), Uri.fromFile(file).toString(), true, 600_000, 0, 3000, bmp.width, bmp.height)
         commit(project.copy(clips = project.clips + clip))
         loadThumb(clip)
+    }
+
+    /** Fondo generado (animado): va debajo de las demás capas y dura todo el video. */
+    fun addBackdrop(effects: List<Effect>) {
+        if (project.clips.isEmpty()) addBackground(0xFF0B0B12.toInt(), 0xFF0B0B12.toInt())
+        val layer = Layer(newId(), Kind.BACKDROP, 0, project.durationMs, effects = effects)
+        commit(project.copy(layers = listOf(layer) + project.layers))
+        select(layer.id)
     }
 
     fun addSound(sound: Sound) {

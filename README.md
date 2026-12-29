@@ -13,6 +13,8 @@ Subí la carpeta a un repo de GitHub (con `.github/`). En **Actions → Build AP
 - Dibujo con lápiz o por puntos, selección múltiple, unir capas y curvas propias
 - Velocidad, volumen, filtros, ajustes de color y transiciones; extraer audio; 720p o 1080p
 - 19 efectos de video en capas, transiciones, fondos, sonidos, grabación de voz, capas con bloqueo e imán
+- Efectos apilables por capa con keyframes (desenfoques, brillo, Motion Tile, distorsiones, eco, repetidor, barrido, exprimir para hablar...), mezcla y máscara
+- Fondos animados generados (malla, partículas, grilla en perspectiva, rayos, cuadrículas...)
 - Cámara libre: mueve, acerca, gira e inclina toda la escena con keyframes; las capas tienen distancia (parallax)
 - Dirección fija para el conector con ngrok (cuenta gratis) o un túnel con nombre de Cloudflare
 - Revisión por MCP: avisos de textos cortados, niveles de audio, cuadros clave y papel cebolla

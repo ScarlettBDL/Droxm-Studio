@@ -177,6 +177,7 @@ fun PanelContent(
         "Audio" -> AudioPanel(vm, picker, onClose)
         "Efectos" -> EffectsPanel(vm)
         "3D" -> ThreeDPanel(vm)
+        "FX" -> FxPanel(vm)
         "Cámara" -> vm.selectedLayer?.takeIf { it.kind == Kind.CAMERA }?.let { CameraPanel(vm, it) }
         "Intensidad" -> vm.selectedLayer?.let { l ->
             Setting(vm, "Intensidad", l.amount, 0.1f..1f) { v -> vm.editLayer { it.copy(amount = v) } }
@@ -185,13 +186,17 @@ fun PanelContent(
             Chips(VideoFx.entries, l.videoFx, { it.label }) { f -> vm.apply { it.copy(videoFx = f) } }
         }
         "Capas" -> LayersPanel(vm)
-        "Fondos" -> Actions(listOf(
+        "Fondos" -> {
+        BackdropPicker(vm, onClose)
+        Label("Lisos")
+        Actions(listOf(
             "Negro" to (0xFF000000 to 0xFF000000), "Blanco" to (0xFFFFFFFF to 0xFFFFFFFF),
             "Violeta" to (0xFF4C1D95 to 0xFFD946EF), "Atardecer" to (0xFF35266E to 0xFFE08A52),
             "Océano" to (0xFF0F172A to 0xFF0E7490), "Croma" to (0xFF00B140 to 0xFF00B140),
         ).map { (name, c) ->
             Action(name, Icons.Rounded.Wallpaper) { onClose(); vm.addBackground(c.first.toInt(), c.second.toInt()) }
         })
+        }
         "Subtítulos" -> NewSubtitles(vm, onClose)
         "Plantilla" -> vm.selectedLayer?.let { SubtitleStyle(vm, it) }
         "Palabras" -> vm.selectedLayer?.let { WordEditor(vm, it) }
@@ -199,6 +204,14 @@ fun PanelContent(
         "Curvas" -> vm.selectedLayer?.let { Keyframes(vm, it) }
         "Volumen" -> {
             vm.selectedLayer?.let { l -> Setting(vm, "Volumen", l.volume, 0f..1f) { v -> vm.editLayer { it.copy(volume = v) } } }
+            vm.selectedLayer?.takeIf { it.kind == Kind.AUDIO }?.let { l ->
+                val t = vm.localTime
+                Setting(vm, "En el tiempo", l.gain.at(t), 0f..2f) { v -> vm.editLayer { it.copy(gain = it.gain.with((vm.playhead - it.startMs).coerceIn(0, it.durMs), v)) } }
+                Big(if (l.gain.keyAt(t) != null) "Quitar punto de volumen" else "Poner punto de volumen", false) {
+                    vm.apply { val at = (vm.playhead - it.startMs).coerceIn(0, it.durMs)
+                        it.copy(gain = if (it.gain.keyAt(at) != null) it.gain.removeKey(at) else it.gain.addKey(at)) }
+                }
+            }
             vm.selectedClip?.let { c -> Setting(vm, "Volumen", c.volume, 0f..1f) { v -> vm.editClip { it.copy(volume = v) } } }
         }
         "Fundido" -> vm.selectedLayer?.let { l ->
@@ -230,6 +243,8 @@ fun PanelContent(
             Cards(Transition.entries, c.transition, { it.label }, { Icons.Rounded.Compare }) { t ->
                 vm.snapshot(); vm.editClip { it.copy(transition = t) }
             }
+            if (c.transition != Transition.NONE)
+                Setting(vm, "Largo", c.transMs / 1000f, 0.1f..2f) { v -> vm.editClip { it.copy(transMs = (v * 1000).toLong()) } }
             TextButton(onClick = vm::transitionToAll) { Text("Aplicar a todos los cortes") }
             if (c.isImage) Setting(vm, "Duración", c.durMs / 1000f, 0.5f..15f) { v ->
                 vm.editClip { it.copy(durMs = (v * 1000).toLong()) }
@@ -330,6 +345,10 @@ private fun Style(vm: EditorViewModel) {
         }
         Label("Alineación")
         Chips(Align.entries, l.align, { it.label }) { a -> vm.apply { it.copy(align = a) } }
+        Label("Animar el texto")
+        Chips(TextAnim.entries, l.textAnim, { it.label }) { a -> vm.apply { it.copy(textAnim = a) } }
+        Setting(vm, "Espaciado", l.tracking, -0.1f..0.5f) { v -> vm.editLayer { it.copy(tracking = v) } }
+        TextButton(onClick = { vm.apply { fitText(it, vm.project, vm.renderer, 0.85f) } }) { Text("Ajustar al ancho") }
     }
     if (list.any { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }) {
         Label("Máscara")
@@ -349,6 +368,65 @@ private fun Animations(vm: EditorViewModel) {
     Chips(anims, l.animOut, { it.label }) { a -> vm.setAnim(a, false) }
     TextButton(onClick = vm::playLayer) { Text("Ver completa") }
 }
+
+/** Efectos apilables de las capas marcadas, con sus parámetros animables, la mezcla y la máscara. */
+@Composable
+private fun FxPanel(vm: EditorViewModel) {
+    if (Hint(vm)) return
+    val l = vm.targets.first()
+    val local = (vm.playhead - l.startMs).coerceIn(0, l.durMs)
+    fun change(index: Int, f: (Effect, Long) -> Effect) = vm.editLayer { layer ->
+        val at = (vm.playhead - layer.startMs).coerceIn(0, layer.durMs)
+        layer.copy(effects = layer.effects.mapIndexed { i, e -> if (i == index) f(e, at) else e })
+    }
+    l.effects.forEachIndexed { index, e ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(e.type.label, Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            val keyed = e.params.values.any { it.keyAt(local) != null }
+            TextButton(onClick = {
+                vm.snapshot()
+                change(index) { it2, at -> it2.copy(params = it2.params.mapValues { p -> if (keyed) p.value.removeKey(at) else p.value.addKey(at) }) }
+            }) { Text(if (keyed) "Quitar punto" else "Punto") }
+            TextButton(onClick = { vm.apply { it.copy(effects = it.effects.filterIndexed { i, _ -> i != index }) } }) { Text("Quitar") }
+        }
+        e.type.params.forEach { p ->
+            Setting(vm, p.label, e.at(p.key, local), p.min..p.max) { v -> change(index) { it2, at -> it2.with(p.key, it2.prop(p.key).with(at, v)) } }
+        }
+        if (e.type.color != null) Chips((FX_COLORS.map { it.second } + e.type.color!!).distinct(), e.color, { c -> FX_COLORS.find { it.second == c }?.first ?: "Otro" }) { c ->
+            vm.snapshot(); change(index) { it2, _ -> it2.copy(color = c) }
+        }
+        if (e.type.color2 != null) {
+            Label("Segundo color")
+            Chips((FX_COLORS.map { it.second } + e.type.color2!!).distinct(), e.color2, { c -> FX_COLORS.find { it.second == c }?.first ?: "Otro" }) { c ->
+                vm.snapshot(); change(index) { it2, _ -> it2.copy(color2 = c) }
+            }
+        }
+        if (e.type == FxType.SQUEEZE) {
+            val voices = vm.project.layers.filter { it.kind == Kind.AUDIO }
+            Label("Moverse con una voz")
+            Chips(listOf(0L) + voices.map { it.id }, e.source, { id -> if (id == 0L) "Solo" else "Audio ${voices.indexOfFirst { it.id == id } + 1}" }) { id ->
+                vm.snapshot(); change(index) { it2, _ -> it2.copy(source = id) }
+            }
+        }
+    }
+    Label("Mezcla con lo de abajo")
+    Chips(Blend.entries, l.blend, { it.label }) { b -> vm.apply { it.copy(blend = b) } }
+    val shapes = vm.project.layers.filter { it.id != l.id && it.kind !in listOf(Kind.AUDIO, Kind.FX, Kind.CAMERA) }
+    if (shapes.isNotEmpty()) {
+        Label("Verse solo dentro de")
+        Chips(listOf(0L) + shapes.map { it.id }, l.matte, { id -> shapes.find { it.id == id }?.title()?.take(16) ?: "Nada" }) { id ->
+            vm.apply { it.copy(matte = id) }
+        }
+    }
+    FxType.entries.filter { !it.backdrop || l.kind == Kind.BACKDROP }.groupBy { it.group }.forEach { (group, types) ->
+        Label("Añadir: $group")
+        Chips(types, null, { it.label }) { type -> vm.apply { it.copy(effects = it.effects + type.new()) } }
+    }
+}
+
+private val FX_COLORS = listOf("Blanco" to -1, "Negro" to 0xFF000000.toInt(), "Violeta" to 0xFF8B5CF6.toInt(),
+    "Rosa" to 0xFFEC4899.toInt(), "Celeste" to 0xFF22D3EE.toInt(), "Verde" to 0xFF22C55E.toInt(), "Amarillo" to 0xFFFACC15.toInt(),
+    "Rojo" to 0xFFEF4444.toInt(), "Azul" to 0xFF1D4ED8.toInt(), "Noche" to 0xFF0B0B18.toInt())
 
 /** Cámara libre: se mueve con los deslizadores o arrastrando y pellizcando la vista previa. */
 @Composable
@@ -644,19 +722,36 @@ private fun AudioPanel(vm: EditorViewModel, picker: Pickers, onClose: () -> Unit
     }
 }
 
+/** Fondos generados: cada uno queda como una capa que se ajusta desde FX. */
+@Composable
+private fun BackdropPicker(vm: EditorViewModel, onClose: () -> Unit) {
+    Label("Animados")
+    Chips(FxType.entries.filter { it.backdrop }, null, { it.label }) { onClose(); vm.addBackdrop(listOf(it.new())) }
+    Label("Combinaciones")
+    Chips(BACKDROP_PRESETS, null, { it.first }) { preset ->
+        onClose()
+        // Cada efecto va en su capa, el primero queda abajo.
+        preset.second.reversed().forEach { vm.addBackdrop(listOf(it)) }
+    }
+}
+
 @Composable
 private fun MediaPanel(vm: EditorViewModel, picker: Pickers, onClose: () -> Unit) {
     var tab by remember { mutableStateOf("Galería") }
     Chips(listOf("Galería", "Fondos", "Superponer"), tab, { it }) { tab = it }
     Spacer(Modifier.height(8.dp))
     when (tab) {
-        "Fondos" -> Actions(listOf(
+        "Fondos" -> {
+        BackdropPicker(vm, onClose)
+        Label("Lisos")
+        Actions(listOf(
             "Negro" to (0xFF000000 to 0xFF000000), "Blanco" to (0xFFFFFFFF to 0xFFFFFFFF),
             "Violeta" to (0xFF4C1D95 to 0xFFD946EF), "Atardecer" to (0xFF35266E to 0xFFE08A52),
             "Océano" to (0xFF0F172A to 0xFF0E7490), "Croma" to (0xFF00B140 to 0xFF00B140),
         ).map { (name, c) ->
             Action(name, Icons.Rounded.Wallpaper) { onClose(); vm.addBackground(c.first.toInt(), c.second.toInt()) }
         })
+        }
         "Superponer" -> {
             Big("Imagen sobre el video") { onClose(); picker.image() }
             Big("Video sobre el video", false) { onClose(); picker.overlayVideo() }
@@ -737,6 +832,11 @@ private fun McpPanel(vm: EditorViewModel) {
     if (public != null) {
         if (public.isEmpty()) Text("Abriendo el túnel…", fontSize = 12.sp, color = Muted)
         else {
+            Text(when (vm.tunnelReady) {
+                true -> "Dirección lista para usar"
+                false -> "La dirección todavía no existe en internet. Las rápidas de Cloudflare están fallando: probá \"Fija con ngrok\"."
+                else -> "Comprobando la dirección, esperá antes de agregarla…"
+            }, fontSize = 12.sp, color = if (vm.tunnelReady == true) Color(0xFF22C55E) else Color(0xFFFACC15))
             Big("Copiar enlace para Claude") { copy("$public/mcp/${vm.mcpToken}", "Enlace copiado") }
             Text("En Claude: Conectores → Agregar conector personalizado → pegá el enlace, sin inicio de sesión. " +
                 (if (vm.tunnelMode == TunnelMode.QUICK) "Cambia cada vez que abrís el túnel. " else "Queda igual cada vez: se agrega una sola vez. ") +
@@ -773,6 +873,7 @@ private fun Layer.title() = when (kind) {
     Kind.VIDEO -> "Video"
     Kind.PHONE -> "Celular"
     Kind.CAMERA -> "Cámara"
+    Kind.BACKDROP -> "Fondo: ${effects.firstOrNull()?.type?.label ?: "vacío"}"
     Kind.GROUP -> "Grupo (${children.size})"
     Kind.PATH -> "Dibujo"
     else -> "Figura"

@@ -45,6 +45,21 @@ fun Project.geomAt(t: Long): Geom {
             else -> g
         }
     }
+    // Transiciones que mueven el video: la mitad antes del corte y la mitad después.
+    var cut = 0L
+    for (c in clips) {
+        if (c.transition.moves && cut > 0 && abs(t - cut) < c.transMs) {
+            val after = t >= cut
+            val cover = Ease.IN.apply(1f - abs(t - cut) / c.transMs.toFloat())
+            g = when (c.transition) {
+                Transition.ZOOM -> g.copy(scale = g.scale * (1f + cover * if (after) -0.4f else 1.2f))
+                Transition.SLIDE -> g.copy(dx = g.dx + cover * if (after) 1f else -1f)
+                else -> g.copy(dx = g.dx + cover * if (after) 1.6f else -1.6f, scale = g.scale * (1f + cover * 0.5f),
+                    turn = g.turn + cover * if (after) -8f else 8f)
+            }
+        }
+        cut += c.durMs
+    }
     return cameraAt(t)?.apply(g, ratio.h.toFloat() / ratio.w) ?: g
 }
 

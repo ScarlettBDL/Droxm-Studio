@@ -147,7 +147,7 @@ fun fitText(l: Layer, p: Project, renderer: Renderer, fraction: Float): Layer {
     return l
 }
 
-private class Source(val name: String, val from: Long, val to: Long, val level: (Long) -> Float)
+private class SoundSource(val name: String, val from: Long, val to: Long, val level: (Long) -> Float)
 
 /** Niveles de audio en el tiempo, avisos y una imagen de la forma de onda con cortes y textos. */
 fun audioReport(context: Context, p: Project): Pair<JSONObject, Bitmap> {
@@ -162,20 +162,20 @@ fun audioReport(context: Context, p: Project): Pair<JSONObject, Bitmap> {
         for (i in start until end) sum += pcm.samples[i].toDouble() * pcm.samples[i]
         return (sqrt(sum / (end - start)) / 32768).toFloat()
     }
-    val sources = mutableListOf<Source>()
+    val sources = mutableListOf<SoundSource>()
     var cut = 0L
     for (c in p.clips) {
         val begin = cut
         cut += c.durMs
         if (c.isImage || c.volume <= 0f) continue
         val sound = pcm(c.uri) ?: continue
-        sources.add(Source("video ${c.id}", begin, cut) { t -> rms(sound, c.trimMs + ((t - begin) * c.speed).toLong()) * c.volume })
+        sources.add(SoundSource("video ${c.id}", begin, cut) { t -> rms(sound, c.trimMs + ((t - begin) * c.speed).toLong()) * c.volume })
     }
     for (l in p.layers) {
         if (l.kind != Kind.AUDIO || l.hidden) continue
         val sound = pcm(l.uri) ?: continue
-        sources.add(Source("audio ${l.id}", l.startMs, minOf(l.endMs, p.durationMs)) { t ->
-            rms(sound, l.trimMs + t - l.startMs) * l.volume * l.fadeGain(t - l.startMs)
+        sources.add(SoundSource("audio ${l.id}", l.startMs, minOf(l.endMs, p.durationMs)) { t ->
+            rms(sound, l.trimMs + t - l.startMs) * l.volume * l.fadeGain(t - l.startMs) * l.gain.at(t - l.startMs)
         })
     }
     val count = (p.durationMs / step).toInt().coerceAtLeast(1)

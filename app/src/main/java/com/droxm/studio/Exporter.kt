@@ -55,7 +55,7 @@ private class LayersOverlay(
 
 /** Baja o sube el volumen en los extremos del audio (solo PCM de 16 bits). */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private class FadeProcessor(val inMs: Long, val outMs: Long, val totalMs: Long) : BaseAudioProcessor() {
+private class FadeProcessor(val inMs: Long, val outMs: Long, val totalMs: Long, val gain: Prop) : BaseAudioProcessor() {
     private var frames = 0L
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -70,10 +70,10 @@ private class FadeProcessor(val inMs: Long, val outMs: Long, val totalMs: Long) 
         val src = inputBuffer.order(ByteOrder.nativeOrder())
         while (src.remaining() >= 2 * channels) {
             val ms = frames * 1000f / rate
-            var g = 1f
+            var g = gain.at(ms.toLong()).coerceIn(0f, 2f)
             if (inMs > 0 && ms < inMs) g = minOf(g, ms / inMs)
             if (outMs > 0 && totalMs - ms < outMs) g = minOf(g, ((totalMs - ms) / outMs).coerceAtLeast(0f))
-            repeat(channels) { out.putShort((src.getShort() * g).toInt().toShort()) }
+            repeat(channels) { out.putShort((src.getShort() * g).toInt().coerceIn(-32768, 32767).toShort()) }
             frames++
         }
         out.flip()
@@ -157,7 +157,8 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
                 .setScale(if (c.mirror) -1f else 1f, 1f)
                 .setRotationDegrees(((4 - c.turn) % 4) * 90f).build())
             val begin = p.clipStart(i)
-            val hasFx = p.layers.any { (it.kind == Kind.FX || it.kind == Kind.CAMERA) && !it.hidden && it.startMs < begin + c.durMs && it.endMs > begin }
+            val hasFx = p.layers.any { (it.kind == Kind.FX || it.kind == Kind.CAMERA) && !it.hidden && it.startMs < begin + c.durMs && it.endMs > begin } ||
+                c.transition.moves || p.clips.getOrNull(i + 1)?.transition?.moves == true
             // El color va antes del encuadre para no teñir las bandas negras.
             if (hasFx) {
                 var first = Long.MIN_VALUE
@@ -226,7 +227,7 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
             if (a.startMs > 0) seq.addGap(a.startMs * 1000)
             seq.addItem(EditedMediaItem.Builder(item).setRemoveVideo(true)
                 .setEffects(Effects(listOfNotNull<AudioProcessor>(volume(a.volume),
-                    if (a.fadeInMs > 0 || a.fadeOutMs > 0) FadeProcessor(a.fadeInMs, a.fadeOutMs, minOf(a.durMs, p.durationMs - a.startMs)) else null), listOf())).build())
+                    if (a.fadeInMs > 0 || a.fadeOutMs > 0 || a.gain.keys.isNotEmpty() || a.gain.base != 1f) FadeProcessor(a.fadeInMs, a.fadeOutMs, minOf(a.durMs, p.durationMs - a.startMs), a.gain) else null), listOf())).build())
             sequences.add(seq.build())
         }
         return Composition.Builder(sequences)
@@ -237,8 +238,8 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
 
     /** Sin capas ni transiciones sobre este clip no hace falta dibujar nada encima. */
     private fun needsOverlay(p: Project, i: Int): Boolean {
-        val from = p.clipStart(i) - TRANSITION_MS
-        val to = p.clipStart(i) + p.clips[i].durMs + TRANSITION_MS
+        val from = p.clipStart(i) - TRANSITION_MAX
+        val to = p.clipStart(i) + p.clips[i].durMs + TRANSITION_MAX
         if (p.clips.any { it.transition != Transition.NONE }) return true
         return p.layers.any { it.kind != Kind.AUDIO && it.startMs < to && it.startMs + it.durMs > from }
     }

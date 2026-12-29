@@ -9,7 +9,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private const val ANIM_MS = 500L
-internal const val TRANSITION_MS = 400L
+internal const val TRANSITION_MAX = 2000L
 
 /** Un solo dibujante para la vista previa y la exportación: lo que ves es lo que sale. */
 class Renderer(private val context: Context) {
@@ -44,11 +44,109 @@ class Renderer(private val context: Context) {
         // Los efectos van pegados al video, debajo de textos y figuras.
         for (l in project.layers) if (l.kind == Kind.FX && l.visibleAt(t)) drawFx(canvas, w, h, t - l.startMs, l)
         val camera = project.cameraAt(t)
+        // Las capas usadas como máscara no se dibujan por su cuenta.
+        val mattes = project.layers.mapNotNull { l -> l.matte.takeIf { it != 0L && it != l.id } }.toSet()
         for (l in project.layers) {
-            if (l.kind == Kind.FX || l.kind == Kind.CAMERA || !l.visibleAt(t)) continue
+            if (l.kind == Kind.FX || l.kind == Kind.CAMERA || l.id in mattes || !l.visibleAt(t)) continue
+            val matrix = camera?.takeIf { l.followsCamera && l.kind != Kind.BACKDROP }?.matrix(l.z, w, h)
+            present(canvas, w, h, t - l.startMs, l, matrix, 1f, project)
+        }
+    }
+
+    /** Dibuja una capa con sus efectos, su mezcla y su máscara. */
+    private fun present(canvas: Canvas, w: Float, h: Float, local: Long, l: Layer, matrix: Matrix?, opacity: Float, project: Project?) {
+        val shaders = l.effects.filter { it.type.shader }
+        val matte = if (l.matte == 0L) null else project?.layers?.find { it.id == l.matte }
+        val blurred = l.effects.any { it.type == FxType.MOTION_BLUR }
+        if (shaders.isEmpty() && matte == null && !blurred && l.blend == Blend.NORMAL && l.kind != Kind.BACKDROP) {
             canvas.save()
-            if (camera != null && l.followsCamera) canvas.concat(camera.matrix(l.z, w, h))
-            drawLayer(canvas, w, h, t - l.startMs, l)
+            matrix?.let { canvas.concat(it) }
+            repeated(canvas, w, h, local, l, opacity, project)
+            canvas.restore()
+            return
+        }
+        // Se dibuja aparte, como mucho a 720 de ancho, para filtrarla sin frenar la vista previa.
+        val k = minOf(1f, 720f / w)
+        fun buffer(layer: Layer, at: Long, m: Matrix?): Bitmap {
+            val b = Bitmap.createBitmap((w * k).toInt().coerceAtLeast(2), (h * k).toInt().coerceAtLeast(2), Bitmap.Config.ARGB_8888)
+            val c = Canvas(b)
+            c.scale(k, k)
+            m?.let { c.concat(it) }
+            repeated(c, w, h, at, layer, 1f, project)
+            return b
+        }
+        var image = buffer(l, local, matrix)
+        if (shaders.isNotEmpty()) {
+            val area = RectF(bounds(l, local, w, h))
+            if (area.isEmpty) area.set(0f, 0f, w, h) else {
+                Matrix().apply { setRotate(l.rotation.at(local)); postTranslate(l.x.at(local) * w, l.y.at(local) * h) }.mapRect(area)
+                matrix?.mapRect(area)
+            }
+            val box = floatArrayOf(area.centerX() * k, area.centerY() * k, area.width() / 2 * k, area.height() / 2 * k)
+            for (e in shaders) image = FxGpu.apply(image, passesFor(e, local, image.width / 720f), local / 1000f, box)
+        }
+        if (matte != null) {
+            val at = local + l.startMs - matte.startMs
+            val mask = if (at >= 0 && at < matte.durMs) buffer(matte.copy(matte = 0), at, matrix)
+                else Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+            Canvas(image).drawBitmap(mask, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+        }
+        val out = Paint(Paint.FILTER_BITMAP_FLAG)
+        out.blendMode = l.blend.mode
+        // En los fondos generados la opacidad se aplica acá; en el resto ya va en el dibujo.
+        out.alpha = (255 * (opacity * if (l.kind == Kind.BACKDROP) l.alpha.at(local) else 1f).coerceIn(0f, 1f)).toInt()
+        canvas.drawBitmap(image, null, RectF(0f, 0f, w, h), out)
+    }
+
+    /** Efectos que repiten la capa o le cambian el tiempo. */
+    private fun repeated(canvas: Canvas, w: Float, h: Float, time: Long, l: Layer, opacity: Float, project: Project?) {
+        var local = time
+        l.effects.find { it.type == FxType.POSTERIZE }?.let { e ->
+            val step = (1000f / e.at("fps", time).coerceAtLeast(1f)).toLong().coerceAtLeast(1)
+            local = time / step * step
+        }
+        fun once(at: Long, alpha: Float) {
+            val blur = l.effects.find { it.type == FxType.MOTION_BLUR }
+            if (blur == null) { drawLayer(canvas, w, h, at, l, alpha, project); return }
+            // Promedio de varios instantes dentro del tiempo que el "obturador" queda abierto.
+            val samples = blur.at("samples", at).toInt().coerceIn(2, 16)
+            val open = blur.at("amount", at) * 90f
+            canvas.saveLayer(null, null)
+            for (i in 0 until samples) {
+                canvas.saveLayer(null, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD); this.alpha = 255 / samples })
+                drawLayer(canvas, w, h, (at - (open * i / (samples - 1)).toLong()).coerceAtLeast(0), l, alpha, project)
+                canvas.restore()
+            }
+            canvas.restore()
+        }
+        fun echoed(at: Long, alpha: Float) {
+            val echo = l.effects.find { it.type == FxType.ECHO }
+            if (echo != null) for (i in echo.at("count", at).toInt() downTo 1) {
+                val past = at - (i * echo.at("delay", at) * 1000).toLong()
+                if (past >= 0) once(past, alpha * (1f - echo.at("fade", at) * i / (echo.at("count", at) + 1f)))
+            }
+            once(at, alpha)
+        }
+        val repeat = l.effects.find { it.type == FxType.REPEATER }
+        if (repeat == null) { echoed(local, opacity); return }
+        val count = repeat.at("count", local).toInt().coerceIn(1, 25)
+        val mode = repeat.at("mode", local).toInt()
+        val dx = repeat.at("x", local) * w
+        val dy = repeat.at("y", local) * h
+        val columns = kotlin.math.ceil(kotlin.math.sqrt(count.toFloat())).toInt()
+        val rows = (count + columns - 1) / columns
+        for (i in count - 1 downTo 0) {
+            val at = (local - (i * repeat.at("delay", local) * 1000).toLong()).coerceAtLeast(0)
+            canvas.save()
+            when (mode) {
+                0 -> canvas.translate(dx * i, dy * i)
+                1 -> canvas.translate(dx * (i % columns - (columns - 1) / 2f), dy * (i / columns - (rows - 1) / 2f))
+                else -> {
+                    val a = i * 2 * Math.PI.toFloat() / count
+                    canvas.translate(kotlin.math.cos(a) * dx, kotlin.math.sin(a) * dx)
+                }
+            }
+            echoed(at, opacity)
             canvas.restore()
         }
     }
@@ -81,6 +179,7 @@ class Renderer(private val context: Context) {
         paint.reset()
         paint.textSize = size
         paint.typeface = face(l)
+        paint.letterSpacing = l.tracking
         return paint.measureText(line)
     }
 
@@ -120,7 +219,7 @@ class Renderer(private val context: Context) {
                     all.union(RectF(b.left * s, b.top * s, b.right * s, b.bottom * s))
                 }
             }
-            Kind.AUDIO, Kind.FX, Kind.CAMERA -> RectF()
+            Kind.AUDIO, Kind.FX, Kind.CAMERA, Kind.BACKDROP -> RectF()
             Kind.PHONE -> box(w * 0.18f * s * l.wide, w * 0.37f * s * l.tall)
             else -> box(w * 0.18f * s * l.wide, w * 0.18f * s * l.tall)
         }
@@ -132,9 +231,9 @@ class Renderer(private val context: Context) {
         for (c in project.clips) {
             val dist = abs(t - cut)
             cut += c.durMs
-            if (c.transition == Transition.NONE || dist >= TRANSITION_MS) continue
+            if (c.transition == Transition.NONE || c.transition.moves || dist >= c.transMs) continue
             paint.reset()
-            val cover = 1 - dist / TRANSITION_MS.toFloat()
+            val cover = 1 - dist / c.transMs.toFloat()
             paint.color = Color.BLACK
             if (c.transition == Transition.IRIS) {
                 path.reset()
@@ -163,12 +262,12 @@ class Renderer(private val context: Context) {
                 continue
             }
             paint.color = if (c.transition == Transition.FADE) Color.BLACK else Color.WHITE
-            paint.alpha = (255 * (1 - dist / TRANSITION_MS.toFloat())).toInt()
+            paint.alpha = (255 * cover).toInt()
             canvas.drawRect(0f, 0f, w, h, paint)
         }
     }
 
-    private fun drawLayer(canvas: Canvas, w: Float, h: Float, local: Long, l: Layer, opacity: Float = 1f) {
+    private fun drawLayer(canvas: Canvas, w: Float, h: Float, local: Long, l: Layer, opacity: Float = 1f, project: Project? = null) {
         var x = l.x.at(local)
         var y = l.y.at(local)
         var s = l.scale.at(local)
@@ -204,6 +303,49 @@ class Renderer(private val context: Context) {
         animate(l.animIn, local / span.toFloat(), true)
         animate(l.animOut, (l.durMs - local) / span.toFloat(), false)
 
+        // Efectos que mueven o deforman la capa.
+        var wide = 1f
+        var tall = 1f
+        var feet = false
+        var trace = 1f
+        for (e in l.effects) {
+            fun v(key: String) = e.at(key, local)
+            val seconds = local / 1000f
+            when (e.type) {
+                FxType.OSCILLATE -> {
+                    val wave = sin(seconds * v("speed") * 2 * Math.PI.toFloat()) * v("strength")
+                    when (v("mode").toInt()) {
+                        0 -> {
+                            val a = v("angle") * Math.PI.toFloat() / 180
+                            x += cos(a) * wave * 0.2f
+                            y += sin(a) * wave * 0.2f * w / h
+                        }
+                        1 -> s *= (1 + wave * 0.5f).coerceAtLeast(0.05f)
+                        else -> turn += wave * 45f
+                    }
+                }
+                FxType.WIGGLE -> {
+                    val at = seconds * v("speed") * 6f
+                    x += wiggle(at, l.id) * v("strength") * 0.12f
+                    y += wiggle(at, l.id + 1) * v("strength") * 0.12f * w / h
+                    turn += wiggle(at, l.id + 2) * v("turn") * 30f
+                }
+                FxType.STRETCH -> { wide *= v("x"); tall *= v("y") }
+                FxType.SQUEEZE -> {
+                    val push = if (e.source != 0L && project != null) voice(project, e.source, l.startMs + local, v("smooth"))
+                        else Math.pow(kotlin.math.abs(sin(seconds * v("speed") * Math.PI.toFloat())).toDouble(),
+                            (1.6f - v("smooth") * 1.2f).toDouble()).toFloat()
+                    val grow = 1 + v("amount") * 0.4f * push
+                    tall *= grow
+                    wide *= 1 + (1 / grow - 1) * v("volume")
+                    feet = true
+                }
+                FxType.DRAW -> trace = v("progress").coerceIn(0f, 1f)
+                else -> Unit
+            }
+        }
+        // Los pies quedan quietos: se escala desde abajo.
+        val anchor = if (feet) bounds(l, local, w, h).bottom else 0f
         val base = l.tiltAt(local)
         val tilt = base.copy(x = base.x + flipX, y = base.y + flipY)
 
@@ -214,11 +356,18 @@ class Renderer(private val context: Context) {
         paint.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
         // Las copias del volumen se pintan de un solo color.
         paint.colorFilter = shade
+        draw = trace
+        canvas.save()
+        if (wide != 1f || tall != 1f) {
+            canvas.translate(0f, anchor)
+            canvas.scale(wide, tall)
+            canvas.translate(0f, -anchor)
+        }
 
         when (l.kind) {
-            Kind.TEXT -> drawText(canvas, w * 0.09f * s, l, typed)
+            Kind.TEXT -> drawText(canvas, w * 0.09f * s, l, typed, local)
             Kind.IMAGE, Kind.VIDEO -> drawImage(canvas, w * 0.25f * s, l, local)
-            Kind.AUDIO, Kind.FX, Kind.CAMERA -> Unit
+            Kind.AUDIO, Kind.FX, Kind.CAMERA, Kind.BACKDROP -> Unit
             Kind.PATH -> drawPath(canvas, w, s, l)
             Kind.SUBS -> drawWords(canvas, w, w * 0.105f * s, local + l.trimMs, l, alpha.coerceIn(0f, 1f))
             Kind.GROUP -> {
@@ -226,7 +375,7 @@ class Renderer(private val context: Context) {
                 canvas.translate(-w / 2, -h / 2)
                 for (c in l.children) {
                     val at = local - c.startMs
-                    if (c.kind != Kind.AUDIO && at >= 0 && at < c.durMs) drawLayer(canvas, w, h, at, c, alpha.coerceIn(0f, 1f))
+                    if (c.kind != Kind.AUDIO && at >= 0 && at < c.durMs) present(canvas, w, h, at, c, null, alpha.coerceIn(0f, 1f), null)
                 }
             }
             Kind.PHONE -> drawPhone(canvas, w * 0.18f * s * l.wide, w * 0.37f * s * l.tall, l)
@@ -234,10 +383,18 @@ class Renderer(private val context: Context) {
                 val r = w * 0.18f * s
                 shape(l, r)
                 style(l, r * 0.3f)
-                canvas.drawPath(path, paint)
-                if (l.fx == Fx.OUTLINE) outline(r * 0.08f) { canvas.drawPath(path, paint) }
+                if (draw < 1f) {
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = r * 0.1f
+                    paint.strokeCap = Paint.Cap.ROUND
+                    canvas.drawPath(partial(path), paint)
+                } else {
+                    canvas.drawPath(path, paint)
+                    if (l.fx == Fx.OUTLINE) outline(r * 0.08f) { canvas.drawPath(path, paint) }
+                }
             }
         }
+        canvas.restore()
         }
 
         canvas.save()
@@ -272,6 +429,47 @@ class Renderer(private val context: Context) {
     }
 
     private var shade: ColorFilter? = null
+    /** Cuánto del trazo se dibuja (efecto de trazo progresivo). */
+    private var draw = 1f
+
+    private fun partial(full: Path): Path {
+        val out = Path()
+        val measure = PathMeasure(full, false)
+        var total = 0f
+        do total += measure.length while (measure.nextContour())
+        var left = total * draw
+        measure.setPath(full, false)
+        do {
+            measure.getSegment(0f, minOf(left, measure.length), out, true)
+            left -= measure.length
+        } while (left > 0 && measure.nextContour())
+        return out
+    }
+
+    /** Ruido suave entre -1 y 1, siempre igual para el mismo momento y capa. */
+    private fun wiggle(at: Float, seed: Long): Float {
+        val i = kotlin.math.floor(at).toLong()
+        val f = at - i
+        fun value(n: Long) = kotlin.random.Random(n * 7919 + seed).nextFloat() * 2 - 1
+        return value(i) + (value(i + 1) - value(i)) * f * f * (3 - 2 * f)
+    }
+
+    private val sounds = HashMap<String, Pcm?>()
+
+    /** Qué tan fuerte suena la capa de audio [id] en el instante [t], de 0 a 1. */
+    private fun voice(project: Project, id: Long, t: Long, smooth: Float): Float {
+        val a = project.layers.find { it.id == id && it.kind == Kind.AUDIO } ?: return 0f
+        if (t < a.startMs || t >= a.endMs) return 0f
+        val pcm = sounds.getOrPut(a.uri) { runCatching { decodeAudio(context, a.uri) }.getOrNull() } ?: return 0f
+        val window = (30 + 120 * smooth).toLong()
+        val at = a.trimMs + t - a.startMs
+        val from = ((at - window / 2).coerceAtLeast(0) * pcm.rate / 1000).toInt()
+        val to = minOf(pcm.samples.size, ((at + window / 2) * pcm.rate / 1000).toInt())
+        if (from >= to) return 0f
+        var sum = 0.0
+        for (i in from until to) sum += pcm.samples[i].toDouble() * pcm.samples[i]
+        return (kotlin.math.sqrt(sum / (to - from)) / 32768 * 5).toFloat().coerceIn(0f, 1f)
+    }
 
     private fun darker(color: Int) = Color.rgb(
         (Color.red(color) * 0.45f).toInt(), (Color.green(color) * 0.45f).toInt(), (Color.blue(color) * 0.45f).toInt())
@@ -299,8 +497,9 @@ class Renderer(private val context: Context) {
         paint.style = Paint.Style.FILL
     }
 
-    private fun drawText(canvas: Canvas, size: Float, l: Layer, typed: Float) {
+    private fun drawText(canvas: Canvas, size: Float, l: Layer, typed: Float, local: Long) {
         paint.textSize = size
+        paint.letterSpacing = l.tracking
         paint.textAlign = Paint.Align.CENTER
         paint.typeface = face(l)
         val lines = l.text.split('\n')
@@ -327,7 +526,35 @@ class Renderer(private val context: Context) {
 
         var left = (l.text.length * typed).toInt()
         val shown = lines.map { line -> line.take(left.coerceAtLeast(0)).also { left -= line.length + 1 } }
-        fun lines() = shown.forEachIndexed { i, line -> canvas.drawText(line, anchor, first + i * lh, paint) }
+        fun lines() {
+            if (l.textAnim == TextAnim.NONE) {
+                shown.forEachIndexed { i, line -> canvas.drawText(line, anchor, first + i * lh, paint) }
+                return
+            }
+            // Cada palabra o letra aparece un instante después que la anterior.
+            val align = paint.textAlign
+            val alpha = paint.alpha
+            paint.textAlign = Paint.Align.LEFT
+            var index = 0
+            shown.forEachIndexed { i, line ->
+                val width = paint.measureText(line)
+                val start = when (l.align) { Align.LEFT -> anchor; Align.CENTER -> -width / 2; Align.RIGHT -> anchor - width }
+                val parts = if (l.textAnim == TextAnim.WORDS) Regex("\\S+\\s*").findAll(line).map { it.value }.toList()
+                    else line.map { it.toString() }
+                var before = ""
+                for (part in parts) {
+                    val p = if (l.textAnim == TextAnim.WAVE) 1f
+                        else Ease.OUT.apply(((local - index * (if (l.textAnim == TextAnim.WORDS) 140 else 45)) / 260f).coerceIn(0f, 1f))
+                    val dy = if (l.textAnim == TextAnim.WAVE) sin(local / 160f - index * 0.6f) * size * 0.16f else (1 - p) * size * 0.6f
+                    paint.alpha = (alpha * p).toInt()
+                    canvas.drawText(part, start + paint.measureText(before), first + i * lh + dy, paint)
+                    before += part
+                    index++
+                }
+            }
+            paint.textAlign = align
+            paint.alpha = alpha
+        }
 
         style(l, size * 0.35f)
         if (l.fx == Fx.OUTLINE) {
@@ -389,9 +616,10 @@ class Renderer(private val context: Context) {
     private fun drawPath(canvas: Canvas, w: Float, s: Float, l: Layer) {
         if (l.points.size < 2) return
         buildPath(path, l.points, l.closed, w * s)
+        if (draw < 1f) path.set(partial(path))
         style(l, w * 0.04f)
         val alpha = paint.alpha
-        if (l.filled) {
+        if (l.filled && draw >= 1f) {
             canvas.drawPath(path, paint)
             paint.clearShadowLayer()
         }
@@ -399,7 +627,7 @@ class Renderer(private val context: Context) {
         paint.strokeWidth = l.stroke * w * s
         paint.strokeCap = Paint.Cap.ROUND
         paint.strokeJoin = Paint.Join.ROUND
-        if (!l.filled) canvas.drawPath(path, paint)
+        if (!l.filled || draw < 1f) canvas.drawPath(path, paint)
         if (l.fx == Fx.OUTLINE) {
             outline(l.stroke * w * s * 1.8f) { canvas.drawPath(path, paint) }
             paint.style = Paint.Style.STROKE

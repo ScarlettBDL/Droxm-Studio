@@ -143,6 +143,8 @@ class Styles(context: Context) {
             .put("font", l.font.name).put("fontUri", l.fontUri).put("fx", l.fx.name)
             .put("in", l.animIn.name).put("out", l.animOut.name).put("align", l.align.name)
             .put("spacing", l.spacing.toDouble()).put("corner", l.corner.toDouble())
+            .put("effects", org.json.JSONArray(l.effects.map { it.json() })).put("blend", l.blend.name)
+            .put("textAnim", l.textAnim.name).put("tracking", l.tracking.toDouble())
             .put("logo", if (l.kind == Kind.IMAGE) l.uri else "").toString()).apply()
     }
 
@@ -153,5 +155,9 @@ class Styles(context: Context) {
         font = Font.valueOf(style.getString("font")), fontUri = style.getString("fontUri"), fx = Fx.valueOf(style.getString("fx")),
         animIn = Anim.valueOf(style.getString("in")), animOut = Anim.valueOf(style.getString("out")),
         align = Align.valueOf(style.getString("align")), spacing = style.getDouble("spacing").toFloat(),
-        corner = style.getDouble("corner").toFloat())
+        corner = style.getDouble("corner").toFloat(),
+        effects = style.optJSONArray("effects")?.let { a -> (0 until a.length()).mapNotNull { effectFrom(a.getJSONObject(it)) } } ?: l.effects,
+        blend = Blend.entries.find { it.name == style.optString("blend") } ?: l.blend,
+        textAnim = TextAnim.entries.find { it.name == style.optString("textAnim") } ?: l.textAnim,
+        tracking = style.optDouble("tracking", l.tracking.toDouble()).toFloat())
 }

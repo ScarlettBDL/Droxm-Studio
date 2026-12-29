@@ -146,7 +146,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                 val ap = audio.getOrPut(a.id) {
                     ExoPlayer.Builder(context).build().apply { setMediaItem(MediaItem.fromUri(Uri.parse(a.uri))); prepare() }
                 }
-                ap.volume = a.volume * a.fadeGain(t - a.startMs)
+                ap.volume = (a.volume * a.fadeGain(t - a.startMs) * a.gain.at(t - a.startMs)).coerceIn(0f, 1f)
                 if (vm.playing && t >= a.startMs && t < a.endMs) {
                     val want = a.trimMs + t - a.startMs
                     if (!ap.playWhenReady || abs(ap.currentPosition - want) > 250) ap.seekTo(want)

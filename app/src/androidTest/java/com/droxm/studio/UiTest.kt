@@ -758,4 +758,69 @@ class UiTest {
         }
         assertTrue("Respuesta de ngrok: $why", why.contains("ngrok", true) || why.contains("auth", true))
     }
+
+    /** Cada efecto y cada fondo tiene que dibujar y cambiar algo; y el MCP los maneja. */
+    @Test
+    fun efectosYFondos() {
+        lateinit var vm: EditorViewModel
+        instrumentation.runOnMainSync { vm = EditorViewModel(context.applicationContext as android.app.Application) }
+        val renderer = Renderer(context)
+        fun draw(vararg layers: Layer, at: Long = 700): Bitmap {
+            val b = Bitmap.createBitmap(360, 640, Bitmap.Config.ARGB_8888)
+            renderer.draw(android.graphics.Canvas(b), 360f, 640f, Project(layers = layers.toList()), at)
+            return b
+        }
+        val star = Layer(1, Kind.STAR, 0, 3000, color = Color.WHITE)
+        val plain = draw(star)
+        // Los que con sus valores de fábrica no se notan en una imagen quieta.
+        val quiet = setOf(FxType.STRETCH, FxType.DRAW, FxType.POSTERIZE, FxType.MOTION_BLUR, FxType.ECHO)
+        val unchanged = FxType.entries.filter { !it.backdrop }.filter { type ->
+            val same = draw(star.copy(effects = listOf(type.new()))).sameAs(plain)
+            same && type !in quiet
+        }
+        assertEquals("Efectos que no cambian nada", emptyList<FxType>(), unchanged)
+        for (type in FxType.entries.filter { it.backdrop }) {
+            val out = draw(Layer(2, Kind.BACKDROP, 0, 3000, effects = listOf(type.new())))
+            var painted = 0
+            for (x in 0 until 360 step 6) for (y in 0 until 640 step 6) if (Color.alpha(out.getPixel(x, y)) > 0) painted++
+            assertTrue("El fondo ${type.name} salió vacío", painted > 0)
+        }
+        // Máscara, mezcla, texto por letras y teñido con keyframes.
+        val window = Layer(3, Kind.CIRCLE, 0, 3000)
+        val inside = draw(Layer(2, Kind.BACKDROP, 0, 3000, matte = 3, effects = listOf(FxType.MESH.new())), window)
+        assertEquals(0, Color.alpha(inside.getPixel(5, 5)))
+        assertTrue(Color.alpha(inside.getPixel(180, 320)) > 200)
+        draw(Layer(4, Kind.TEXT, 0, 3000, text = "Hola mundo", textAnim = TextAnim.LETTERS, tracking = 0.1f, blend = Blend.SCREEN))
+        val red = FxType.TINT.new().copy(color = Color.RED)
+        val tinted = draw(star.copy(effects = listOf(red))).getPixel(180, 320)
+        assertTrue(Color.red(tinted) > 200 && Color.green(tinted) < 60)
+
+        // Todo junto exporta, con una transición que mueve el video.
+        val photo = image()
+        val clips = listOf(Clip(10, photo, true, 600_000, 0, 1000, 720, 1280),
+            Clip(11, photo, true, 600_000, 0, 1000, 720, 1280, transition = Transition.WHIP, transMs = 300))
+        val layers = listOf(Layer(2, Kind.BACKDROP, 0, 2000, alpha = Prop(0.5f), effects = listOf(FxType.STRIPES.new())),
+            star.copy(effects = listOf(FxType.GLOW.new(), FxType.MOTION_BLUR.new(), FxType.WIGGLE.new())))
+        val done = CountDownLatch(1)
+        var error: String? = null
+        instrumentation.runOnMainSync {
+            Exporter(context, Renderer(context)).start(Project(clips, layers), false) { error = it; done.countDown() }
+        }
+        assertTrue(done.await(300, TimeUnit.SECONDS))
+        assertNull(error)
+
+        val tools = McpTools(vm, File(context.filesDir, "frames"))
+        fun say(name: String, args: String = "{}") = tools.call(name, org.json.JSONObject(args)).getJSONObject(0).getString("text")
+        say("create_project", """{"name":"FX por IA"}""")
+        say("add_background", """{"color":"#101020"}""")
+        say("add_backdrop", """{"preset":"Tecnológico"}""")
+        say("add_shape", """{"shape":"STAR"}""")
+        val id = org.json.JSONObject(say("get_project")).getJSONArray("layers").let { it.getJSONObject(it.length() - 1).getLong("id") }
+        say("layer_effect", """{"id":$id,"effect":"GLOW","color":"#FF00FF","params":{"intensity":[{"time":0,"value":0},{"time":2,"value":3}]}}""")
+        say("layer_effect", """{"id":$id,"effect":"SQUEEZE","params":{"amount":0.8}}""")
+        say("layer_effect", """{"id":$id,"index":1,"remove":true}""")
+        assertTrue(say("get_project").contains("GLOW"))
+        assertFalse(say("get_project").contains("SQUEEZE"))
+        assertTrue(say("list_layer_effects").contains("MOTION_BLUR"))
+    }
 }

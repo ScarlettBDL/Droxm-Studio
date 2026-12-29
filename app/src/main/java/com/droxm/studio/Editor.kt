@@ -297,12 +297,13 @@ private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
     val effects = item("Efectos", Icons.Rounded.AutoFixHigh)
     val space = item("3D", Icons.Rounded.ViewInAr)
     val camera = item("Cámara", Icons.Rounded.Videocam)
+    val stack = item("FX", Icons.Rounded.BlurOn)
     val volume = item("Volumen", Icons.Rounded.VolumeUp)
     val layer = vm.selectedLayer
     val clip = vm.selectedClip
     val end = listOf(copy, group, more, delete)
     return when {
-        vm.multi != null -> listOf(anim, style, space, transform, group, more)
+        vm.multi != null -> listOf(anim, style, stack, space, transform, group, more)
         clip != null -> listOfNotNull(split,
             if (clip.isImage) null else item("Velocidad", Icons.Rounded.Speed),
             if (clip.isImage) null else volume,
@@ -311,13 +312,14 @@ private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
         layer?.kind == Kind.AUDIO -> listOf(split, volume, item("Fundido", Icons.Rounded.GraphicEq), copy, more, delete)
         layer?.kind == Kind.FX -> listOf(split, item("Intensidad", Icons.Rounded.Tune), copy, more, delete)
         layer?.kind == Kind.CAMERA -> listOf(camera, curves, split, copy, more, delete)
+        layer?.kind == Kind.BACKDROP -> listOf(stack, curves, split, copy, more, delete)
         layer?.kind == Kind.SUBS -> listOf(item("Plantilla", Icons.Rounded.AutoAwesome),
-            item("Palabras", Icons.Rounded.Edit), space, transform, curves, split) + end
+            item("Palabras", Icons.Rounded.Edit), stack, space, transform, curves, split) + end
         layer?.kind == Kind.IMAGE || layer?.kind == Kind.VIDEO ->
-            listOf(style, space, item("Croma", Icons.Rounded.Colorize), anim, transform, curves, split) + end
-        layer != null -> listOf(style, space, anim, transform, curves, split) + end
+            listOf(style, stack, space, item("Croma", Icons.Rounded.Colorize), anim, transform, curves, split) + end
+        layer != null -> listOf(style, stack, space, anim, transform, curves, split) + end
         else -> listOf(item("Medios", Icons.Rounded.Image), item("Audio", Icons.Rounded.MusicNote),
-            item("Texto", Icons.Rounded.TextFields), item("Stickers", Icons.Rounded.StarOutline), effects, space, camera,
+            item("Texto", Icons.Rounded.TextFields), item("Stickers", Icons.Rounded.StarOutline), effects, space, camera, item("Fondos", Icons.Rounded.Wallpaper),
             item("Filtros", Icons.Rounded.FilterVintage), item("Transición", Icons.Rounded.Compare),
             item("Ajustes", Icons.Rounded.Tune), item("Subtítulos", Icons.Rounded.Subtitles),
             item("Capas", Icons.Rounded.Layers), item("Vectores", Icons.Rounded.Draw),
