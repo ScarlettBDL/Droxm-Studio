@@ -143,7 +143,8 @@ class McpServer(private val token: String, private val handler: McpHandler, lan:
                 .put("capabilities", JSONObject().put("tools", JSONObject()))
                 .put("serverInfo", JSONObject().put("name", "droxm-studio").put("version", "1.0"))
                 .put("instructions", "Editor de video en un celular. Empezá con get_project. Los tiempos van en segundos; " +
-                    "x e y van de 0 a 1 sobre la pantalla (0.5 es el centro). Mirá el resultado con see_frame."))
+                    "x e y van de 0 a 1 sobre la pantalla (0.5 es el centro). Para material del celular usá list_media e import_media. " +
+                    "Para muchos cambios usá batch, y revisá el resultado con see_frames."))
             "ping" -> response.put("result", JSONObject())
             "tools/list" -> response.put("result", JSONObject().put("tools", handler.tools()))
             "tools/call" -> response.put("result", runCatching {

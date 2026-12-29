@@ -28,6 +28,16 @@ class Renderer(private val context: Context) {
         }.also { cache.put("$uri@$max", it) }
     }.getOrNull()
 
+    private val faces = HashMap<String, Typeface>()
+
+    private fun face(l: Layer): Typeface {
+        if (l.fontUri.isNotEmpty()) {
+            faces[l.fontUri]?.let { return it }
+            runCatching { Typeface.createFromFile(l.fontUri) }.getOrNull()?.let { faces[l.fontUri] = it; return it }
+        }
+        return Typeface.create(l.font.family, Typeface.BOLD)
+    }
+
     @Synchronized
     fun draw(canvas: Canvas, w: Float, h: Float, t: Long, project: Project) {
         drawTransition(canvas, w, h, t, project)
@@ -60,9 +70,9 @@ class Renderer(private val context: Context) {
             Kind.TEXT -> {
                 paint.reset()
                 paint.textSize = w * 0.09f * s
-                paint.typeface = Typeface.create(l.font.family, Typeface.BOLD)
+                paint.typeface = face(l)
                 val lines = l.text.split('\n')
-                box(lines.maxOf { paint.measureText(it) } / 2, lines.size * paint.fontSpacing / 2)
+                box(lines.maxOf { paint.measureText(it) } / 2, lines.size * paint.fontSpacing * l.spacing / 2)
             }
             Kind.IMAGE, Kind.VIDEO -> box(w * 0.25f * s, w * 0.25f * s)
             Kind.SUBS -> box(w * 0.45f * s, w * 0.1f * s)
@@ -78,7 +88,8 @@ class Renderer(private val context: Context) {
                 }
             }
             Kind.AUDIO, Kind.FX -> RectF()
-            else -> box(w * 0.18f * s, w * 0.18f * s)
+            Kind.PHONE -> box(w * 0.18f * s * l.wide, w * 0.37f * s * l.tall)
+            else -> box(w * 0.18f * s * l.wide, w * 0.18f * s * l.tall)
         }
     }
 
@@ -178,9 +189,10 @@ class Renderer(private val context: Context) {
                     if (c.kind != Kind.AUDIO && at >= 0 && at < c.durMs) drawLayer(canvas, w, h, at, c, alpha.coerceIn(0f, 1f))
                 }
             }
+            Kind.PHONE -> drawPhone(canvas, w * 0.18f * s * l.wide, w * 0.37f * s * l.tall, l)
             else -> {
                 val r = w * 0.18f * s
-                shape(l.kind, r)
+                shape(l, r)
                 style(l, r * 0.3f)
                 canvas.drawPath(path, paint)
                 if (l.fx == Fx.OUTLINE) outline(r * 0.08f) { canvas.drawPath(path, paint) }
@@ -215,9 +227,16 @@ class Renderer(private val context: Context) {
     private fun drawText(canvas: Canvas, size: Float, l: Layer, typed: Float) {
         paint.textSize = size
         paint.textAlign = Paint.Align.CENTER
-        paint.typeface = Typeface.create(l.font.family, Typeface.BOLD)
+        paint.typeface = face(l)
         val lines = l.text.split('\n')
-        val lh = paint.fontSpacing
+        val lh = paint.fontSpacing * l.spacing
+        val widest = lines.maxOf { paint.measureText(it) }
+        paint.textAlign = when (l.align) {
+            Align.LEFT -> Paint.Align.LEFT
+            Align.CENTER -> Paint.Align.CENTER
+            Align.RIGHT -> Paint.Align.RIGHT
+        }
+        val anchor = when (l.align) { Align.LEFT -> -widest / 2; Align.CENTER -> 0f; Align.RIGHT -> widest / 2 }
         val first = -(lines.size - 1) * lh / 2 - (paint.ascent() + paint.descent()) / 2
 
         if (l.fx == Fx.BOX) {
@@ -233,7 +252,7 @@ class Renderer(private val context: Context) {
 
         var left = (l.text.length * typed).toInt()
         val shown = lines.map { line -> line.take(left.coerceAtLeast(0)).also { left -= line.length + 1 } }
-        fun lines() = shown.forEachIndexed { i, line -> canvas.drawText(line, 0f, first + i * lh, paint) }
+        fun lines() = shown.forEachIndexed { i, line -> canvas.drawText(line, anchor, first + i * lh, paint) }
 
         style(l, size * 0.35f)
         if (l.fx == Fx.OUTLINE) {
@@ -343,7 +362,7 @@ class Renderer(private val context: Context) {
         if (t >= end) return
 
         var size = if (single) base * 1.6f else base
-        paint.typeface = Typeface.create(l.font.family, Typeface.BOLD)
+        paint.typeface = face(l)
         paint.textAlign = Paint.Align.LEFT
         paint.textSize = size
         var widths = words.map { paint.measureText(it.text) }
@@ -434,9 +453,43 @@ class Renderer(private val context: Context) {
         }
     }
 
-    private fun shape(kind: Kind, r: Float) {
+    /** Marco de celular: con imagen la muestra en la pantalla; sin ella queda hueco y se ve el video. */
+    private fun drawPhone(canvas: Canvas, hx: Float, hy: Float, l: Layer) {
+        val bezel = hx * 0.09f
+        val round = hx * (if (l.corner >= 0) l.corner * 0.6f else 0.28f)
+        val screen = RectF(-hx + bezel, -hy + bezel, hx - bezel, hy - bezel)
+        val color = paint.color
+        val alpha = paint.alpha
+        if (l.uri.isNotEmpty()) bitmap(l.uri)?.let { b ->
+            val k = maxOf(screen.width() / b.width, screen.height() / b.height)
+            path.reset()
+            path.addRoundRect(screen, round, round, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(path)
+            canvas.drawBitmap(b, null, RectF(-b.width * k / 2, -b.height * k / 2, b.width * k / 2, b.height * k / 2), paint)
+            canvas.restore()
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = bezel
+        paint.color = color
+        paint.alpha = alpha
+        style(l, bezel * 4)
+        canvas.drawRoundRect(-hx + bezel / 2, -hy + bezel / 2, hx - bezel / 2, hy - bezel / 2, round + bezel / 2, round + bezel / 2, paint)
+        paint.clearShadowLayer()
+        paint.style = Paint.Style.FILL
+        canvas.drawRoundRect(-hx * 0.3f, screen.top + bezel * 0.6f, hx * 0.3f, screen.top + bezel * 2.2f, bezel, bezel, paint)
+    }
+
+    private fun shape(l: Layer, r: Float) {
         path.reset()
-        when (kind) {
+        if (l.kind == Kind.RECT) {
+            val hx = r * l.wide
+            val hy = r * l.tall
+            val round = if (l.corner >= 0) l.corner * minOf(hx, hy) else r * 0.12f
+            path.addRoundRect(-hx, -hy, hx, hy, round, round, Path.Direction.CW)
+            return
+        }
+        when (l.kind) {
             Kind.CIRCLE -> path.addCircle(0f, 0f, r, Path.Direction.CW)
             Kind.TRIANGLE -> polygon(3) { r }
             Kind.HEART -> {
@@ -453,6 +506,7 @@ class Renderer(private val context: Context) {
             Kind.STAR -> polygon(10) { if (it % 2 == 0) r else r * 0.45f }
             else -> path.addRoundRect(-r, -r, r, r, r * 0.12f, r * 0.12f, Path.Direction.CW)
         }
+        if (l.wide != 1f || l.tall != 1f) path.transform(Matrix().apply { setScale(l.wide, l.tall) })
     }
 
     private fun polygon(points: Int, radius: (Int) -> Float) {

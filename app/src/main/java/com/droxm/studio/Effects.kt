@@ -15,6 +15,12 @@ enum class VideoFx(val label: String, val group: String) {
     INVERT("Invertir", "Color"), DUOTONE("Duotono", "Color"), MONO("B/N", "Color"), RAINBOW("Arcoíris", "Color");
 }
 
+/** Márgenes (fracción de la pantalla) que tapan los botones de TikTok y Reels. */
+const val SAFE_TOP = 0.11f
+const val SAFE_BOTTOM = 0.20f
+const val SAFE_LEFT = 0.06f
+const val SAFE_RIGHT = 0.14f
+
 /** Cómo se mueve el cuadro: escala, desplazamiento (fracción del ancho y alto) y giro en grados. */
 data class Geom(val scale: Float = 1f, val dx: Float = 0f, val dy: Float = 0f, val turn: Float = 0f)
 

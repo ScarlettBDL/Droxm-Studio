@@ -263,6 +263,14 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                     translationX = g.dx * size.width
                     translationY = g.dy * size.height
                 }, contentAlignment = Alignment.Center) {
+                // Encuadre del clip, entre el movimiento y los efectos (mismo orden que al exportar).
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = clip.zoom
+                    scaleY = clip.zoom
+                    rotationZ = clip.angle
+                    translationX = clip.panX * size.width
+                    translationY = clip.panY * size.height
+                }, contentAlignment = Alignment.Center) {
                 if (clip.isImage) {
                     vm.renderer.bitmap(clip.uri)?.let {
                         Image(it.asImageBitmap(), null, fit, contentScale = ContentScale.Fit,
@@ -282,6 +290,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                     }
                 }
                 }
+                }
             }
             Canvas(Modifier.fillMaxSize()) {
                 if (vm.guides) {
@@ -293,6 +302,11 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                     }
                     drawRect(Color(0x66FACC15), Offset(size.width * 0.06f, size.height * 0.06f),
                         androidx.compose.ui.geometry.Size(size.width * 0.88f, size.height * 0.88f), style = Stroke(1.dp.toPx()))
+                    // En vertical, lo que TikTok y Reels no tapan con sus botones.
+                    if (vm.project.ratio == Ratio.VERTICAL) drawRect(Color(0x662EE6C5),
+                        Offset(size.width * SAFE_LEFT, size.height * SAFE_TOP),
+                        androidx.compose.ui.geometry.Size(size.width * (1 - SAFE_LEFT - SAFE_RIGHT), size.height * (1 - SAFE_TOP - SAFE_BOTTOM)),
+                        style = Stroke(1.dp.toPx()))
                 }
                 drawIntoCanvas {
                     vm.renderer.draw(it.nativeCanvas, size.width, size.height, vm.playhead, vm.project)

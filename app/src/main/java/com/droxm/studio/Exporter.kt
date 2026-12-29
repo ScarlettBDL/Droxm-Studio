@@ -85,10 +85,14 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
     private val file = File(context.cacheDir, "export.mp4")
 
     @Volatile private var cancelled = false
+    /** Ruta, dentro de la galería, del último archivo guardado. */
+    var saved: String? = null
+        private set
 
     /** [gif] exporta en chico y después lo convierte; [uhd] triplica la base de 720p. */
-    fun start(project: Project, hd: Boolean, uhd: Boolean = false, gif: Boolean = false, onDone: (String?) -> Unit) {
+    fun start(project: Project, hd: Boolean, uhd: Boolean = false, gif: Boolean = false, fps: Int = 0, onDone: (String?) -> Unit) {
         cancelled = false
+        saved = null
         val scale = when { gif -> 0.5f; uhd -> 3f; hd -> 1.5f; else -> 1f }
         runCatching {
             file.delete()
@@ -116,7 +120,7 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
                 })
                 .build()
             transformer = t
-            t.start(composition(project, scale), file.absolutePath)
+            t.start(composition(project, scale, fps), file.absolutePath)
         }.onFailure { onDone(it.message ?: "No se pudo exportar") }
     }
 
@@ -131,7 +135,7 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
         transformer = null
     }
 
-    private fun composition(p: Project, scale: Float): Composition {
+    private fun composition(p: Project, scale: Float, fps: Int): Composition {
         val width = (p.ratio.w * scale).toInt()
         val height = (p.ratio.h * scale).toInt()
         val video = p.clips.mapIndexed { i, c ->
@@ -171,6 +175,17 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
                     android.graphics.Matrix().apply { setScale(s, s); postTranslate(tx, 0f) }
                 })
             }
+            if (c.zoom != 1f || c.panX != 0f || c.panY != 0f || c.angle != 0f) {
+                val aspect = width.toFloat() / height
+                video.add(MatrixTransformation { _ ->
+                    android.graphics.Matrix().apply {
+                        setScale(aspect * c.zoom, c.zoom)
+                        postRotate(-c.angle)
+                        postScale(1 / aspect, 1f)
+                        postTranslate(c.panX * 2, -c.panY * 2)
+                    }
+                })
+            }
             if (hasFx) {
                 var first = Long.MIN_VALUE
                 video.add(MatrixTransformation { us ->
@@ -188,8 +203,10 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
             }
             if (needsOverlay(p, i)) video.add(OverlayEffect(listOf<TextureOverlay>(
                 LayersOverlay(renderer, p, p.clipStart(i), width, height))))
+            // Solo puede bajar los cuadros por segundo de un video, no inventarlos.
+            if (fps > 0 && !c.isImage) video.add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat()))
             val edited = EditedMediaItem.Builder(item.build()).setEffects(Effects(audio, video))
-            if (c.isImage) edited.setDurationUs(c.durMs * 1000).setFrameRate(30)
+            if (c.isImage) edited.setDurationUs(c.durMs * 1000).setFrameRate(if (fps > 0) fps else 30)
             edited.build()
         }
         val sequences = mutableListOf(EditedMediaItemSequence.Builder().addItems(video).build())
@@ -274,5 +291,6 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
         val uri = resolver.insert(collection, values) ?: error("Sin acceso a la galería")
         resolver.openOutputStream(uri)!!.use { out -> source.inputStream().use { it.copyTo(out) } }
         resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        saved = "$folder/$name"
     }
 }

@@ -52,6 +52,7 @@ private fun Layer.label() = when (kind) {
     Kind.TEXT -> text
     Kind.IMAGE -> "Imagen"
     Kind.VIDEO -> "Video"
+    Kind.PHONE -> "Celular"
     Kind.RECT -> "Cuadrado"
     Kind.CIRCLE -> "Círculo"
     Kind.TRIANGLE -> "Triángulo"

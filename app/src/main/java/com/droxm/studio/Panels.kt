@@ -284,6 +284,9 @@ private fun Style(vm: EditorViewModel) {
     val list = vm.targets
     val l = list.first()
     var editing by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val pickFont = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { it?.let(vm::importFont) }
     if (vm.multi == null && l.kind == Kind.TEXT) TextButton(onClick = { editing = true }) {
         Icon(Icons.Rounded.Edit, null, Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
@@ -314,7 +317,16 @@ private fun Style(vm: EditorViewModel) {
     }
     if (textual) {
         Label("Letra")
-        Chips(Font.entries, l.font, { it.label }) { f -> vm.apply { it.copy(font = f) } }
+        Chips(Font.entries, l.font.takeIf { l.fontUri.isEmpty() }, { it.label }) { f -> vm.apply { it.copy(font = f, fontUri = "") } }
+        val own = remember(l.fontUri) { fontsDir(context).listFiles().orEmpty().sortedBy { it.name } }
+        if (own.isNotEmpty()) Chips(own.toList(), own.find { it.absolutePath == l.fontUri }, { it.nameWithoutExtension }) { f ->
+            vm.apply { it.copy(fontUri = f.absolutePath) }
+        }
+        TextButton(onClick = { pickFont.launch(arrayOf("font/*", "application/octet-stream", "application/x-font-ttf")) }) {
+            Text("Importar fuente (TTF u OTF)")
+        }
+        Label("Alineación")
+        Chips(Align.entries, l.align, { it.label }) { a -> vm.apply { it.copy(align = a) } }
     }
     if (list.any { it.kind == Kind.IMAGE || it.kind == Kind.VIDEO }) {
         Label("Máscara")
@@ -630,6 +642,11 @@ private fun McpPanel(vm: EditorViewModel) {
         clipboard.setText(androidx.compose.ui.text.AnnotatedString(value))
         vm.message = notice
     }
+    val gallery = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
+        vm.message = if (it.values.any { ok -> ok }) "La IA ya puede ver tu galería" else "Sin permiso, la IA no ve tu galería"
+    }
+    Big("Permitir que la IA vea mi galería", false) { gallery.launch(MEDIA_PERMISSIONS) }
     // Para que se vea la notificación del túnel; si no se concede, el túnel funciona igual.
     val notify = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { vm.setTunnel(true) }
@@ -678,6 +695,7 @@ private fun Layer.title() = when (kind) {
     Kind.SUBS -> "Subtítulos"
     Kind.IMAGE -> "Imagen"
     Kind.VIDEO -> "Video"
+    Kind.PHONE -> "Celular"
     Kind.GROUP -> "Grupo (${children.size})"
     Kind.PATH -> "Dibujo"
     else -> "Figura"

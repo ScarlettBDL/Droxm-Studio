@@ -430,3 +430,55 @@ class Gif(private val out: OutputStream, private val width: Int, private val hei
 
     fun end() { out.write(0x3B) }
 }
+
+// --- Audio inteligente ---
+
+/** Tramos (ms) donde hay sonido; los silencios de menos de [minSilenceMs] no se cortan. */
+fun soundRanges(pcm: Pcm, minSilenceMs: Long = 500, padMs: Long = 100): List<LongRange> {
+    val frame = (pcm.rate / 50).coerceAtLeast(1)
+    val count = pcm.samples.size / frame
+    if (count == 0) return emptyList()
+    val level = FloatArray(count) { f ->
+        var sum = 0f
+        for (i in f * frame until (f + 1) * frame) sum += pcm.samples[i].toFloat() * pcm.samples[i]
+        sqrt(sum / frame)
+    }
+    val sorted = level.sortedArray()
+    // Por encima del ruido de fondo, pero sin pasar de una fracción de lo más fuerte.
+    val threshold = minOf(maxOf(sorted[count / 10] * 3f, 150f), maxOf(sorted[count - 1] * 0.25f, 150f))
+    val total = pcm.samples.size * 1000L / pcm.rate
+    val out = mutableListOf<LongRange>()
+    for (f in 0 until count) {
+        if (level[f] < threshold) continue
+        val from = (f * frame * 1000L / pcm.rate - padMs).coerceAtLeast(0)
+        val to = ((f + 1) * frame * 1000L / pcm.rate + padMs).coerceAtMost(total)
+        val last = out.lastOrNull()
+        if (last != null && from - last.last < minSilenceMs) out[out.lastIndex] = last.first..maxOf(to, last.last)
+        else out.add(from..to)
+    }
+    return out
+}
+
+/** Sube o baja todo para que el pico quede cerca del máximo. */
+fun normalize(pcm: Pcm): Pcm {
+    var peak = 1
+    for (s in pcm.samples) peak = maxOf(peak, abs(s.toInt()))
+    val gain = minOf(0.95f * 32767 / peak, 8f)
+    return Pcm(ShortArray(pcm.samples.size) { (pcm.samples[it] * gain).toInt().coerceIn(-32768, 32767).toShort() }, pcm.rate)
+}
+
+/** Baja a [level] los tramos [voice] (ms del mismo archivo), con entrada y salida suaves. */
+fun duck(pcm: Pcm, voice: List<LongRange>, level: Float): Pcm {
+    val out = ShortArray(pcm.samples.size)
+    val step = 1f / (pcm.rate * 0.15f)
+    var gain = 1f
+    var next = 0
+    for (i in out.indices) {
+        val ms = i * 1000L / pcm.rate
+        while (next < voice.size && voice[next].last < ms) next++
+        val target = if (next < voice.size && ms >= voice[next].first) level else 1f
+        gain = if (target < gain) maxOf(gain - step, target) else minOf(gain + step, target)
+        out[i] = (pcm.samples[i] * gain).toInt().toShort()
+    }
+    return Pcm(out, pcm.rate)
+}

@@ -504,4 +504,104 @@ class UiTest {
             server.stop()
         }
     }
+
+    /** Las herramientas de la IA sobre galería, animación, audio, lotes y exportación. */
+    @Test
+    fun mcpCompleto() {
+        MEDIA_PERMISSIONS.forEach {
+            instrumentation.uiAutomation.executeShellCommand("pm grant ${context.packageName} $it").close()
+        }
+        val photo = image()
+        val movie = video(photo)
+        // El video de prueba se publica en la galería para que la IA lo encuentre.
+        val values = android.content.ContentValues().apply {
+            put("_display_name", "ia_prueba_${System.currentTimeMillis()}.mp4")
+            put("mime_type", "video/mp4")
+            put("relative_path", "Movies/DroxmStudio")
+        }
+        val published = context.contentResolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)!!
+        context.contentResolver.openOutputStream(published)!!.use { out ->
+            context.contentResolver.openInputStream(Uri.parse(movie))!!.use { it.copyTo(out) }
+        }
+
+        lateinit var vm: EditorViewModel
+        instrumentation.runOnMainSync { vm = EditorViewModel(context.applicationContext as android.app.Application) }
+        val tools = McpTools(vm, File(context.filesDir, "frames"))
+        fun call(name: String, args: String = "{}") = tools.call(name, org.json.JSONObject(args)).getJSONObject(0)
+        fun say(name: String, args: String = "{}") = call(name, args).getString("text")
+        fun project() = org.json.JSONObject(say("get_project"))
+        fun layers() = project().getJSONArray("layers")
+        fun clips() = project().getJSONArray("clips")
+        fun lastLayer() = layers().getJSONObject(layers().length() - 1).getLong("id")
+
+        say("create_project", """{"name":"IA completa"}""")
+        val found = org.json.JSONArray(say("list_media", """{"type":"video","search":"ia_prueba"}"""))
+        assertTrue("La galería no lista el video", found.length() > 0)
+        val media = found.getJSONObject(0).getString("media")
+        assertEquals("image", call("media_preview", """{"media":"$media"}""").getString("type"))
+        say("import_media", """{"media":["$media"]}""")
+        say("add_background", """{"color":"#102040","duration":2}""")
+        assertEquals(2, clips().length())
+        val movieId = clips().getJSONObject(0).getLong("id")
+
+        // Lote: varias capas, un solo deshacer; si algo falla no queda nada.
+        say("batch", """{"operations":[
+            {"tool":"add_text","arguments":{"text":"Uno\nDos","align":"LEFT","line_spacing":1.4,"start":0}},
+            {"tool":"add_shape","arguments":{"shape":"RECT","width":0.5,"height":0.2,"corner":1}},
+            {"tool":"add_shape","arguments":{"shape":"PHONE","start":0}}]}""")
+        assertEquals(3, layers().length())
+        say("undo")
+        assertEquals(0, layers().length())
+        assertTrue(runCatching {
+            call("batch", """{"operations":[{"tool":"add_text","arguments":{"text":"x"}},{"tool":"delete","arguments":{"id":999999}}]}""")
+        }.isFailure)
+        assertEquals(0, layers().length())
+
+        say("add_text", """{"text":"Animado","start":0,"duration":2}""")
+        val text = lastLayer()
+        say("set_keyframes", """{"id":$text,"keys":[{"time":0,"x":0.2,"scale":0.5,"ease":"OUT"},{"time":1,"x":0.8,"scale":2}]}""")
+        assertEquals(2, layers().getJSONObject(0).getJSONArray("keyframes").length())
+        say("duplicate", """{"id":$text,"start":1}""")
+        say("reorder", """{"id":$text,"to":"front"}""")
+        assertEquals(text, lastLayer())
+        say("group", """{"ids":[$text,${layers().getJSONObject(0).getLong("id")}]}""")
+        say("ungroup", """{"id":${lastLayer()}}""")
+        assertEquals(2, layers().length())
+
+        say("edit_clip", """{"id":$movieId,"zoom":1.5,"pan_x":0.1,"angle":5}""")
+        assertEquals("image", call("see_frames", """{"from":0,"to":2,"step":0.5}""").getString("type"))
+        assertEquals("image", call("safe_zones").getString("type"))
+        say("set_ratio", """{"ratio":"WIDE"}""")
+        assertEquals("WIDE", project().getString("ratio"))
+        say("save_style", """{"name":"marca","id":${lastLayer()}}""")
+        say("apply_style", """{"name":"marca","ids":[${lastLayer()}]}""")
+        say("add_subtitles", """{"words":[{"text":"hola","start":0,"end":0.5},{"text":"mundo","start":0.5,"end":1}]}""")
+
+        // Audio: la música sale de la galería y se procesa.
+        say("add_sound", """{"sound":"BOOM","start":0}""")
+        val sound = lastLayer()
+        say("beats", """{"id":$sound}""")
+        say("normalize_audio", """{"id":$sound}""")
+        say("add_sound", """{"sound":"DING","start":0}""")
+        say("duck", """{"music":$sound,"voice":${lastLayer()}}""")
+        say("add_music", """{"media":"$media","start":0,"volume":0.5,"fade_in":0.2}""").let { assertTrue(it, it.contains("id")) }
+        // La voz sintetizada depende de que el equipo traiga un motor: si no, tiene que avisar.
+        runCatching { say("voiceover", """{"text":"hola","language":"en-US"}""") }
+        assertTrue(runCatching { call("import_font", """{"url":"http://ejemplo.com/a.ttf","name":"a"}""") }.isFailure)
+
+        val before = clips().length()
+        say("speed_ramp", """{"id":$movieId,"from":1,"to":2,"steps":3}""")
+        assertTrue(clips().length() > before)
+
+        say("export", """{"resolution":"720p","fps":24}""")
+        val limit = System.currentTimeMillis() + 240_000
+        var status = org.json.JSONObject(say("get_status"))
+        while (status.isNull("last_export") && System.currentTimeMillis() < limit) {
+            Thread.sleep(1000)
+            status = org.json.JSONObject(say("get_status"))
+        }
+        val last = status.getJSONObject("last_export")
+        assertTrue("Falló la exportación: $last", last.getBoolean("ok"))
+        assertTrue(last.getString("file").endsWith(".mp4"))
+    }
 }

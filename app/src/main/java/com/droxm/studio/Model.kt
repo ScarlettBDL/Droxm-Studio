@@ -151,6 +151,8 @@ data class Clip(
     /** Cuartos de vuelta a la derecha (0..3) y espejo horizontal. */
     val turn: Int = 0, val mirror: Boolean = false,
     val filterAmount: Float = 1f, val exposure: Float = 0f, val temp: Float = 0f, val tint: Float = 0f,
+    /** Encuadre: acercamiento, corrimiento (fracción de la pantalla) y giro libre en grados. */
+    val zoom: Float = 1f, val panX: Float = 0f, val panY: Float = 0f, val angle: Float = 0f,
 ) {
     /** Milisegundos del archivo original para un punto a [at] ms del inicio del clip. */
     fun sourceMs(at: Long) = trimMs + (at * speed).toLong()
@@ -191,7 +193,8 @@ data class Clip(
     }
 }
 
-enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS, HEART, ARROW, FX, VIDEO }
+enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS, HEART, ARROW, FX, VIDEO, PHONE }
+enum class Align(val label: String) { CENTER("Centro"), LEFT("Izquierda"), RIGHT("Derecha") }
 
 data class Layer(
     val id: Long, val kind: Kind,
@@ -220,6 +223,10 @@ data class Layer(
     val chroma: Int = 0,
     /** Golpes del ritmo, en ms del archivo de audio. */
     val beats: List<Long> = emptyList(),
+    /** Figuras: multiplicadores de ancho y alto, y redondeo de esquinas (0..1; -1 = el normal). */
+    val wide: Float = 1f, val tall: Float = 1f, val corner: Float = -1f,
+    /** Texto: alineación, interlineado y fuente importada (ruta del archivo). */
+    val align: Align = Align.CENTER, val spacing: Float = 1f, val fontUri: String = "",
 ) {
     /** Multiplicador de volumen [local] ms después del inicio de la capa. */
     fun fadeGain(local: Long): Float {
@@ -273,6 +280,8 @@ data class Project(
                 .put("motion", c.motion.name).put("turn", c.turn).put("mirror", c.mirror)
                 .put("famount", c.filterAmount.toDouble()).put("expo", c.exposure.toDouble())
                 .put("temp", c.temp.toDouble()).put("tint", c.tint.toDouble())
+                .put("zoom", c.zoom.toDouble()).put("panx", c.panX.toDouble())
+                .put("pany", c.panY.toDouble()).put("angle", c.angle.toDouble())
         }))
         .put("layers", JSONArray(layers.map { it.json() }))
         .toString()
@@ -291,7 +300,9 @@ data class Project(
                         it.enum("trans", Transition.NONE), it.enum("motion", Motion.NONE),
                         it.optInt("turn", 0), it.optBoolean("mirror"),
                         it.optDouble("famount", 1.0).toFloat(), it.optDouble("expo", 0.0).toFloat(),
-                        it.optDouble("temp", 0.0).toFloat(), it.optDouble("tint", 0.0).toFloat())
+                        it.optDouble("temp", 0.0).toFloat(), it.optDouble("tint", 0.0).toFloat(),
+                        it.optDouble("zoom", 1.0).toFloat(), it.optDouble("panx", 0.0).toFloat(),
+                        it.optDouble("pany", 0.0).toFloat(), it.optDouble("angle", 0.0).toFloat())
                 },
                 layers = o.getJSONArray("layers").objects().map { layer(it) },
                 ratio = Ratio.valueOf(o.getString("ratio")),
@@ -314,6 +325,8 @@ data class Project(
             .put("hidden", hidden).put("fadeIn", fadeInMs).put("fadeOut", fadeOutMs)
             .put("locked", locked).put("vfx", videoFx.name).put("amount", amount.toDouble())
             .put("chroma", chroma).put("beats", JSONArray(beats))
+            .put("wide", wide.toDouble()).put("tall", tall.toDouble()).put("corner", corner.toDouble())
+            .put("align", align.name).put("spacing", spacing.toDouble()).put("fontUri", fontUri)
 
         private fun JSONObject.arrays(key: String) =
             optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONArray(it) } }.orEmpty()
@@ -335,6 +348,9 @@ data class Project(
             locked = o.optBoolean("locked"), videoFx = o.enum("vfx", VideoFx.SHAKE),
             amount = o.optDouble("amount", 0.7).toFloat(),
             chroma = o.optInt("chroma"),
+            wide = o.optDouble("wide", 1.0).toFloat(), tall = o.optDouble("tall", 1.0).toFloat(),
+            corner = o.optDouble("corner", -1.0).toFloat(), align = o.enum("align", Align.CENTER),
+            spacing = o.optDouble("spacing", 1.0).toFloat(), fontUri = o.optString("fontUri"),
             beats = o.optJSONArray("beats")?.let { a -> (0 until a.length()).map { a.getLong(it) } }.orEmpty(),
         )
 

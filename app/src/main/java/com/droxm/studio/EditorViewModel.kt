@@ -67,7 +67,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var progressJob: Job? = null
     private var dirty = false
     private var lastId = System.currentTimeMillis()
-    private fun newId() = ++lastId
+    @Synchronized private fun newId() = ++lastId
 
     // Tiempo dedicado: cuenta con la app visible y algún toque en los últimos 2 minutos.
     private var resumed = false
@@ -156,8 +156,30 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (first != null) store.saveThumb(i.id, first.asAndroidBitmap()) else store.thumb(i.id).delete()
     }
 
+    private var batching = false
+
+    /** Todo lo que se cambie hasta [endBatch] se deshace de una sola vez. */
+    fun beginBatch() {
+        snapshot()
+        batching = true
+    }
+
+    /** Con [keep] en false se vuelve a como estaba antes del lote. */
+    fun endBatch(keep: Boolean) {
+        batching = false
+        if (!keep) { undo(); future.removeLastOrNull() }
+    }
+
+    /** Marca varias capas (o ninguna) para unirlas. */
+    fun mark(ids: Set<Long>?) {
+        multi = ids
+        selected = null
+        panel = null
+    }
+
     /** Guarda un punto de deshacer. Llamar una vez antes de un gesto continuo. */
     fun snapshot() {
+        if (batching) return
         history.add(project)
         future.clear()
         if (history.size > 50) history.removeAt(0)
@@ -197,7 +219,45 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         restore(p)
     }
 
-    fun setRatio(r: Ratio) = commit(project.copy(ratio = r))
+    /** Cambia el formato y achica o agranda las capas para que ocupen lo mismo. */
+    fun setRatio(r: Ratio) {
+        fun fit(x: Ratio) = minOf(1f, x.h.toFloat() / x.w)
+        val k = fit(r) / fit(project.ratio)
+        fun Prop.times() = copy(base = base * k, keys = keys.map { it.copy(v = it.v * k) })
+        commit(project.copy(ratio = r, layers = project.layers.map {
+            if (it.kind == Kind.AUDIO || it.kind == Kind.FX) it else it.copy(scale = it.scale.times())
+        }))
+    }
+
+    fun importFont(uri: Uri) {
+        runCatching {
+            val bytes = getApplication<Application>().contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "fuente"
+            val file = saveFont(getApplication(), name, bytes)
+            apply { it.copy(fontUri = file.absolutePath) }
+        }.onFailure { message = it.message ?: "No se pudo importar la fuente" }
+    }
+
+    /** Arma el clip de un archivo de la galería. Se puede llamar fuera del hilo de la pantalla. */
+    fun clipFor(uri: Uri, isImage: Boolean): Clip {
+        if (isImage) {
+            val b = renderer.bitmap(uri.toString()) ?: error("No se pudo abrir la imagen")
+            return Clip(newId(), uri.toString(), true, 600_000, 0, 3000, b.width, b.height)
+        }
+        val m = metadata(uri)
+        require(m.durMs >= MIN_MS) { "No se pudo abrir el video" }
+        return Clip(newId(), uri.toString(), false, m.durMs, 0, m.durMs, m.w, m.h)
+    }
+
+    /** Largo en ms y si tiene sonido. */
+    fun probe(uri: Uri): Pair<Long, Boolean> = metadata(uri).let { it.durMs to it.hasAudio }
+
+    fun loadThumbs(clips: List<Clip>) = clips.forEach { loadThumb(it) }
+
+    fun addClips(clips: List<Clip>) {
+        commit(project.copy(clips = project.clips + clips))
+        clips.forEach { loadThumb(it) }
+    }
 
     fun setQuality(hd: Boolean, uhd: Boolean = false) {
         info = info?.copy(hd = hd, uhd = uhd)
@@ -310,22 +370,44 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun nextId() = newId()
 
-    /** El cuadro en [t] tal como sale: video o foto, más capas y transiciones. */
+    /** El cuadro en [t] tal como sale: video o foto con su color y encuadre, más capas y transiciones. */
     fun frame(p: Project, t: Long): Bitmap {
         val i = p.clipIndexAt(t.coerceAtMost(p.durationMs - 1))
         val c = p.clips[i]
-        val base = frameAt(c, t - p.clipStart(i)) ?: error("No se pudo leer el cuadro")
+        val begin = p.clipStart(i)
+        val base = frameAt(c, t - begin) ?: error("No se pudo leer el cuadro")
         val out = Bitmap.createBitmap(p.ratio.w, p.ratio.h, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(out)
         canvas.drawColor(android.graphics.Color.BLACK)
-        val k = minOf(out.width / base.width.toFloat(), out.height / base.height.toFloat())
+        val width = out.width.toFloat()
+        val height = out.height.toFloat()
+        val odd = c.turn % 2 == 1
+        val k = if (odd) minOf(width / base.height, height / base.width) else minOf(width / base.width, height / base.height)
         val w = base.width * k
         val h = base.height * k
-        canvas.drawBitmap(base, null, android.graphics.RectF((out.width - w) / 2, (out.height - h) / 2,
-            (out.width + w) / 2, (out.height + h) / 2), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-        renderer.draw(canvas, out.width.toFloat(), out.height.toFloat(), t, p)
+        val g = p.geomAt(t)
+        val (zoom, shift) = c.motion.at(((t - begin) / c.durMs.toFloat()).coerceIn(0f, 1f))
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        p.colorAt(c, t)?.let { paint.colorFilter = android.graphics.ColorMatrixColorFilter(it) }
+        canvas.save()
+        canvas.translate(width / 2 + g.dx * width, height / 2 + g.dy * height)
+        canvas.rotate(g.turn)
+        canvas.scale(g.scale, g.scale)
+        canvas.translate(c.panX * width, c.panY * height)
+        canvas.rotate(c.angle)
+        canvas.scale(c.zoom, c.zoom)
+        canvas.translate(shift * width / 2, 0f)
+        canvas.scale(zoom * if (c.mirror) -1f else 1f, zoom)
+        canvas.rotate(c.turn * 90f)
+        canvas.drawBitmap(base, null, android.graphics.RectF(-w / 2, -h / 2, w / 2, h / 2), paint)
+        canvas.restore()
+        renderer.draw(canvas, width, height, t, p)
         return out
     }
+
+    /** Resultado de la última exportación, para informarlo a la IA. */
+    var lastExport: ExportState? = null
+        private set
 
     /** Pone la animación y la reproduce para que se vea. */
     fun setAnim(anim: Anim, entry: Boolean) {
@@ -1142,13 +1224,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun export(gif: Boolean = false) {
-        val hd = info?.hd ?: true
-        val uhd = info?.uhd ?: false
+    fun export(gif: Boolean = false, quality: Int = -1, fps: Int = 0) {
+        val hd = if (quality < 0) info?.hd ?: true else quality >= 1
+        val uhd = if (quality < 0) info?.uhd ?: false else quality == 2
         if (project.clips.isEmpty() || exporting != null) return
         playing = false
         exporting = 0
-        exporter.start(project, hd, uhd, gif) { error ->
+        lastExport = null
+        exporter.start(project, hd, uhd, gif, fps) { error ->
+            lastExport = ExportState(error == null, exporter.saved, error)
             progressJob?.cancel()
             exporting = null
             message = error ?: if (gif) "GIF guardado en Imágenes/DroxmStudio" else "Guardado en Movies/DroxmStudio"
@@ -1174,6 +1258,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         exporter.cancel()
     }
 }
+
+class ExportState(val ok: Boolean, val file: String?, val error: String?)
 
 /** Dibujo en curso: puntos en anchos de pantalla, absolutos. */
 data class Draft(
