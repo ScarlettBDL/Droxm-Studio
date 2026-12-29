@@ -233,6 +233,7 @@ private fun Dock(vm: EditorViewModel) {
                             // Estas actúan sobre el clip que está bajo el cursor.
                             "Filtros", "Transición", "Ajustes" -> vm.openOnClip(tool.label)
                             "3D" -> if (vm.targets.isEmpty()) vm.openOnClip(tool.label) else vm.panel = tool.label
+                            "Cámara" -> vm.addCamera()
                             else -> vm.panel = tool.label
                         }
                     }, Arrangement.Center, Alignment.CenterHorizontally) {
@@ -295,6 +296,7 @@ private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
     val more = item("Más", Icons.Rounded.MoreHoriz)
     val effects = item("Efectos", Icons.Rounded.AutoFixHigh)
     val space = item("3D", Icons.Rounded.ViewInAr)
+    val camera = item("Cámara", Icons.Rounded.Videocam)
     val volume = item("Volumen", Icons.Rounded.VolumeUp)
     val layer = vm.selectedLayer
     val clip = vm.selectedClip
@@ -308,13 +310,14 @@ private fun toolsFor(vm: EditorViewModel): List<ToolItem> {
             item("Transición", Icons.Rounded.Compare), copy, more, delete)
         layer?.kind == Kind.AUDIO -> listOf(split, volume, item("Fundido", Icons.Rounded.GraphicEq), copy, more, delete)
         layer?.kind == Kind.FX -> listOf(split, item("Intensidad", Icons.Rounded.Tune), copy, more, delete)
+        layer?.kind == Kind.CAMERA -> listOf(camera, curves, split, copy, more, delete)
         layer?.kind == Kind.SUBS -> listOf(item("Plantilla", Icons.Rounded.AutoAwesome),
             item("Palabras", Icons.Rounded.Edit), space, transform, curves, split) + end
         layer?.kind == Kind.IMAGE || layer?.kind == Kind.VIDEO ->
             listOf(style, space, item("Croma", Icons.Rounded.Colorize), anim, transform, curves, split) + end
         layer != null -> listOf(style, space, anim, transform, curves, split) + end
         else -> listOf(item("Medios", Icons.Rounded.Image), item("Audio", Icons.Rounded.MusicNote),
-            item("Texto", Icons.Rounded.TextFields), item("Stickers", Icons.Rounded.StarOutline), effects, space,
+            item("Texto", Icons.Rounded.TextFields), item("Stickers", Icons.Rounded.StarOutline), effects, space, camera,
             item("Filtros", Icons.Rounded.FilterVintage), item("Transición", Icons.Rounded.Compare),
             item("Ajustes", Icons.Rounded.Tune), item("Subtítulos", Icons.Rounded.Subtitles),
             item("Capas", Icons.Rounded.Layers), item("Vectores", Icons.Rounded.Draw),

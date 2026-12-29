@@ -10,8 +10,8 @@ android {
         applicationId = "com.droxm.studio"
         minSdk = 29
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.12"
+        versionCode = 13
+        versionName = "0.13"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Solo las arquitecturas de celulares (y la del emulador), para que el APK no crezca de más.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
@@ -36,7 +36,7 @@ android {
     }
     buildFeatures { compose = true }
     // cloudflared se ejecuta como programa: tiene que quedar extraído en el celular y sin tocar.
-    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/libcloudflared.so" } }
+    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += listOf("**/libcloudflared.so", "**/libngroktun.so") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

@@ -168,7 +168,7 @@ fun Preview(vm: EditorViewModel, modifier: Modifier, onAdd: () -> Unit) {
                 .pointerInput(Unit) {
                     detectTapGestures { at ->
                         val hit = vm.renderer.hit(at.x, at.y, size.width.toFloat(), size.height.toFloat(),
-                            vm.playhead, vm.project.layers)
+                            vm.playhead, vm.project)
                         if (vm.draft == null) vm.select(hit?.id)
                     }
                 }

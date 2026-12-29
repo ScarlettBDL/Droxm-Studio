@@ -157,7 +157,7 @@ class Exporter(private val context: Context, private val renderer: Renderer) {
                 .setScale(if (c.mirror) -1f else 1f, 1f)
                 .setRotationDegrees(((4 - c.turn) % 4) * 90f).build())
             val begin = p.clipStart(i)
-            val hasFx = p.layers.any { it.kind == Kind.FX && !it.hidden && it.startMs < begin + c.durMs && it.endMs > begin }
+            val hasFx = p.layers.any { (it.kind == Kind.FX || it.kind == Kind.CAMERA) && !it.hidden && it.startMs < begin + c.durMs && it.endMs > begin }
             // El color va antes del encuadre para no teñir las bandas negras.
             if (hasFx) {
                 var first = Long.MIN_VALUE

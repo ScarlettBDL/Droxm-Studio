@@ -195,7 +195,7 @@ data class Clip(
     }
 }
 
-enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS, HEART, ARROW, FX, VIDEO, PHONE }
+enum class Kind { TEXT, IMAGE, RECT, CIRCLE, TRIANGLE, STAR, AUDIO, PATH, GROUP, SUBS, HEART, ARROW, FX, VIDEO, PHONE, CAMERA }
 enum class Align(val label: String) { CENTER("Centro"), LEFT("Izquierda"), RIGHT("Derecha") }
 
 data class Layer(
@@ -234,6 +234,8 @@ data class Layer(
     val depth: Float = 0f, val depthColor: Int = 0,
     /** Animación 3D continua, cuánto se mueve y a qué velocidad (también la de los efectos 3D de video). */
     val spin: Spin = Spin.NONE, val spinAmount: Float = 0.6f, val rate: Float = 1f,
+    /** Distancia a la cámara (0 = a la altura del video) y si queda fija a la pantalla. */
+    val z: Float = 0f, val pinned: Boolean = false,
 ) {
     /** Multiplicador de volumen [local] ms después del inicio de la capa. */
     fun fadeGain(local: Long): Float {
@@ -338,6 +340,7 @@ data class Project(
             .put("align", align.name).put("spacing", spacing.toDouble()).put("fontUri", fontUri)
             .put("tx", tiltX.json()).put("ty", tiltY.json()).put("depth", depth.toDouble()).put("depthColor", depthColor)
             .put("spin", spin.name).put("spinAmount", spinAmount.toDouble()).put("rate", rate.toDouble())
+            .put("z", z.toDouble()).put("pinned", pinned)
 
         private fun JSONObject.arrays(key: String) =
             optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONArray(it) } }.orEmpty()
@@ -365,7 +368,7 @@ data class Project(
             tiltX = o.optJSONObject("tx")?.let { prop(it) } ?: Prop(0f), tiltY = o.optJSONObject("ty")?.let { prop(it) } ?: Prop(0f),
             depth = o.optDouble("depth", 0.0).toFloat(), depthColor = o.optInt("depthColor"),
             spin = o.enum("spin", Spin.NONE), spinAmount = o.optDouble("spinAmount", 0.6).toFloat(),
-            rate = o.optDouble("rate", 1.0).toFloat(),
+            rate = o.optDouble("rate", 1.0).toFloat(), z = o.optDouble("z", 0.0).toFloat(), pinned = o.optBoolean("pinned"),
             beats = o.optJSONArray("beats")?.let { a -> (0 until a.length()).map { a.getLong(it) } }.orEmpty(),
         )
 

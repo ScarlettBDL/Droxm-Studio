@@ -45,7 +45,7 @@ fun Project.geomAt(t: Long): Geom {
             else -> g
         }
     }
-    return g
+    return cameraAt(t)?.apply(g, ratio.h.toFloat() / ratio.w) ?: g
 }
 
 /** Color del clip más el de los efectos activos; null si no cambia nada. */

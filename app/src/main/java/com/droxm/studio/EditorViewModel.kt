@@ -225,7 +225,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val k = fit(r) / fit(project.ratio)
         fun Prop.times() = copy(base = base * k, keys = keys.map { it.copy(v = it.v * k) })
         commit(project.copy(ratio = r, layers = project.layers.map {
-            if (it.kind == Kind.AUDIO || it.kind == Kind.FX) it else it.copy(scale = it.scale.times())
+            if (it.kind == Kind.AUDIO || it.kind == Kind.FX || it.kind == Kind.CAMERA) it else it.copy(scale = it.scale.times())
         }))
     }
 
@@ -331,6 +331,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var tunnelUrl by mutableStateOf<String?>(null)
         private set
 
+    /** Dirección fija: el modo elegido y los datos de la cuenta de cada uno, guardados en el celular. */
+    var tunnelMode by mutableStateOf(TunnelMode.entries.find { it.name == prefs.getString("mode", null) } ?: TunnelMode.QUICK)
+        private set
+    var tunnelKey by mutableStateOf(prefs.getString("key_${tunnelMode.name}", "")!!)
+        private set
+    var tunnelHost by mutableStateOf(prefs.getString("host_${tunnelMode.name}", "")!!)
+        private set
+
+    fun setTunnelMode(mode: TunnelMode) {
+        setTunnel(false)
+        tunnelMode = mode
+        tunnelKey = prefs.getString("key_${mode.name}", "")!!
+        tunnelHost = prefs.getString("host_${mode.name}", "")!!
+        prefs.edit().putString("mode", mode.name).apply()
+    }
+
+    fun setTunnelAccount(key: String, host: String) {
+        tunnelKey = key.trim()
+        tunnelHost = host.trim().removePrefix("https://").trimEnd('/')
+        prefs.edit().putString("key_${tunnelMode.name}", tunnelKey).putString("host_${tunnelMode.name}", tunnelHost).apply()
+    }
+
     fun setTunnel(on: Boolean) {
         if (!on) {
             tunnel.stop()
@@ -343,7 +365,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         runCatching {
             tunnel.start(8765,
                 onUrl = { url -> viewModelScope.launch { if (tunnelUrl != null) tunnelUrl = url } },
-                onEnd = { why -> viewModelScope.launch { tunnelUrl = null; message = "Se cortó el túnel: $why" } })
+                onEnd = { why -> viewModelScope.launch { tunnelUrl = null; message = "Se cortó el túnel: $why" } },
+                mode = tunnelMode, token = tunnelKey, host = tunnelHost)
         }.onFailure { tunnelUrl = null; tunnel.stop(); message = it.message ?: "No se pudo abrir el túnel" }
     }
 
@@ -608,9 +631,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Mueve, escala o gira. En capas animadas escribe un keyframe en el cursor. */
     fun transform(dx: Float, dy: Float, zoom: Float, turn: Float) = editLayer {
         val t = playhead - it.startMs
+        // Con la cámara se arrastra la escena: ella va para el otro lado.
+        val k = if (it.kind == Kind.CAMERA) -1f / it.scale.at(t).coerceAtLeast(0.1f) else 1f
         it.copy(
-            x = it.x.with(t, it.x.at(t) + dx),
-            y = it.y.with(t, it.y.at(t) + dy),
+            x = it.x.with(t, it.x.at(t) + dx * k),
+            y = it.y.with(t, it.y.at(t) + dy * k),
             scale = it.scale.with(t, (it.scale.at(t) * zoom).coerceIn(0.1f, 8f)),
             rotation = it.rotation.with(t, it.rotation.at(t) + turn),
         )
@@ -727,7 +752,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // --- Unir y separar ---
 
     fun group() {
-        val chosen = targets.filter { it.kind != Kind.AUDIO && it.kind != Kind.FX && !it.locked }
+        val chosen = targets.filter { it.kind != Kind.AUDIO && it.kind != Kind.FX && it.kind != Kind.CAMERA && !it.locked }
         if (chosen.size < 2) { message = "Elegí al menos dos capas visibles"; return }
         val start = chosen.minOf { it.startMs }
         val group = Layer(newId(), Kind.GROUP, start, chosen.maxOf { it.endMs } - start,
@@ -1049,6 +1074,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (c == null) { message = "Agregá un video o una foto primero"; return }
         select(c.id)
         panel = name
+    }
+
+    /** Abre la cámara libre: elige la que ya hay bajo el cursor o crea una para todo el video. */
+    fun addCamera() {
+        if (project.clips.isEmpty()) { message = "Agregá un video o una foto primero"; return }
+        val old = project.layers.lastOrNull { it.kind == Kind.CAMERA && it.visibleAt(playhead) }
+        if (old != null) select(old.id) else addLayer(Layer(newId(), Kind.CAMERA, 0, project.durationMs))
+        panel = "Cámara"
     }
 
     fun addFx(fx: VideoFx) {

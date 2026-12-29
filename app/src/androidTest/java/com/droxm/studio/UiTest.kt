@@ -693,4 +693,69 @@ class UiTest {
             shot("31-panel-3d")
         }
     }
+
+    /** Cámara libre, avisos de textos, cuadros clave, audio y dirección fija. */
+    @Test
+    fun camaraRevisionYDireccionFija() {
+        val photo = image()
+        lateinit var vm: EditorViewModel
+        instrumentation.runOnMainSync { vm = EditorViewModel(context.applicationContext as android.app.Application) }
+        val tools = McpTools(vm, File(context.filesDir, "frames"))
+        fun call(name: String, args: String = "{}") = tools.call(name, org.json.JSONObject(args))
+        fun say(name: String, args: String = "{}") = call(name, args).getJSONObject(0).getString("text")
+
+        // La foto tiene un círculo amarillo arriba: con la cámara mirando hacia allí queda en el centro.
+        val base = Project(listOf(Clip(1, photo, true, 600_000, 0, 2000, 720, 1280)))
+        val look = Layer(2, Kind.CAMERA, 0, 2000, y = Prop(300f / 1280), scale = Prop(2f))
+        fun yellow(c: Int) = Color.red(c) > 180 && Color.green(c) > 180 && Color.blue(c) < 100
+        assertFalse(yellow(vm.frame(base, 500).getPixel(360, 640)))
+        val moved = base.copy(layers = listOf(look))
+        assertTrue("La cámara no movió el video", yellow(vm.frame(moved, 500).getPixel(360, 640)))
+        // Parallax: lo lejano se corre menos.
+        val cam = Cam(0.7f, 0.5f, 1f, 0f, Tilt())
+        assertTrue(cam.plane(2f).second < cam.plane(0f).second)
+
+        val done = CountDownLatch(1)
+        var error: String? = null
+        instrumentation.runOnMainSync {
+            val animated = look.copy(x = Prop(0.5f).addKey(0, 0.3f).addKey(1500, 0.7f), tiltY = Prop(15f))
+            val far = Layer(3, Kind.STAR, 0, 2000, color = Color.WHITE, z = 1.5f)
+            Exporter(context, Renderer(context)).start(base.copy(layers = listOf(far, animated)), false) { error = it; done.countDown() }
+        }
+        assertTrue(done.await(240, TimeUnit.SECONDS))
+        assertNull(error)
+
+        say("create_project", """{"name":"Revision"}""")
+        say("add_background", """{"color":"#202040","duration":4}""")
+        say("add_text", """{"text":"Un texto larguísimo que no entra ni de casualidad en la pantalla","start":0,"scale":2}""")
+        val cut = say("check_layout")
+        assertTrue(cut, cut.contains("se sale"))
+        val id = org.json.JSONObject(say("get_project")).getJSONArray("layers").getJSONObject(0).getLong("id")
+        say("edit_layer", """{"id":$id,"fit_width":0.7,"y":0.45}""")
+        assertEquals("Sin problemas de textos", say("check_layout"))
+        say("add_camera", """{"scale":1.2}""")
+        say("batch", """{"operations":[{"tool":"add_subtitles","arguments":{"words":[{"text":"hola","start":0,"end":1}]}}]}""")
+        say("add_sound", """{"sound":"BOOM","start":0}""")
+        say("add_sound", """{"sound":"BOOM","start":0}""")
+        val report = call("audio_report")
+        assertEquals("image", report.getJSONObject(0).getString("type"))
+        val levels = org.json.JSONObject(report.getJSONObject(1).getString("text"))
+        assertTrue("No avisa sonidos pisados: $levels", levels.getJSONArray("overlapping_sounds").length() > 0)
+        for (mode in listOf("smart", "onion", "grid"))
+            assertEquals("image", call("see_frames", """{"mode":"$mode","size":240,"count":4}""").getJSONObject(0).getString("type"))
+
+        // Dirección fija: con una clave inventada ngrok tiene que contestar que no, lo que prueba que arranca y sale a internet.
+        val tunnel = Tunnel(context)
+        assertTrue("Falta el programa de ngrok", tunnel.ngrok.exists())
+        val ended = CountDownLatch(1)
+        var why = ""
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tunnel.start(8765, { why = "abrió $it"; ended.countDown() }, { why = it; ended.countDown() },
+                TunnelMode.NGROK, "clave_inventada", "ejemplo.ngrok-free.app")
+            val answered = ended.await(60, TimeUnit.SECONDS)
+            tunnel.stop()
+            assertTrue("ngrok no contestó", answered)
+        }
+        assertTrue("Respuesta de ngrok: $why", why.contains("ngrok", true) || why.contains("auth", true))
+    }
 }

@@ -89,11 +89,14 @@ fun Project.tiltAt(clip: Clip, t: Long): Tilt {
             else -> Unit
         }
     }
-    return Tilt(x, y, scale)
+    val camera = cameraAt(t)?.tilt
+    return Tilt(x + (camera?.x ?: 0f), y + (camera?.y ?: 0f), scale)
 }
 
 /** true si el clip que va de [from] a [to] necesita la proyección 3D al exportar. */
 fun Project.uses3d(clip: Clip, from: Long, to: Long) = clip.tiltX != 0f || clip.tiltY != 0f ||
+    layers.any { l -> l.kind == Kind.CAMERA && !l.hidden && l.startMs < to && l.endMs > from &&
+        (l.tiltX.base != 0f || l.tiltY.base != 0f || l.tiltX.keys.isNotEmpty() || l.tiltY.keys.isNotEmpty() || l.spin != Spin.NONE) } ||
     layers.any { it.kind == Kind.FX && !it.hidden && it.videoFx.group == "3D" && it.startMs < to && it.endMs > from }
 
 /** La misma proyección que [tiltMatrix], aplicada en la tarjeta gráfica al exportar. */

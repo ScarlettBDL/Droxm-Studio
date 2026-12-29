@@ -43,24 +43,57 @@ class Renderer(private val context: Context) {
         drawTransition(canvas, w, h, t, project)
         // Los efectos van pegados al video, debajo de textos y figuras.
         for (l in project.layers) if (l.kind == Kind.FX && l.visibleAt(t)) drawFx(canvas, w, h, t - l.startMs, l)
-        for (l in project.layers) if (l.kind != Kind.FX && l.visibleAt(t)) drawLayer(canvas, w, h, t - l.startMs, l)
+        val camera = project.cameraAt(t)
+        for (l in project.layers) {
+            if (l.kind == Kind.FX || l.kind == Kind.CAMERA || !l.visibleAt(t)) continue
+            canvas.save()
+            if (camera != null && l.followsCamera) canvas.concat(camera.matrix(l.z, w, h))
+            drawLayer(canvas, w, h, t - l.startMs, l)
+            canvas.restore()
+        }
     }
 
     /** Capa visible más arriba bajo el punto, para elegirla tocando la vista previa. */
     @Synchronized
-    fun hit(px: Float, py: Float, w: Float, h: Float, t: Long, layers: List<Layer>): Layer? =
-        layers.lastOrNull { l ->
+    fun hit(px: Float, py: Float, w: Float, h: Float, t: Long, project: Project): Layer? =
+        project.layers.lastOrNull { l ->
             if (!l.visibleAt(t)) return@lastOrNull false
             val local = t - l.startMs
             val box = bounds(l, local, w, h)
             if (box.isEmpty) return@lastOrNull false
             // Se lleva el toque a las coordenadas de la capa (sin giro ni posición).
             val angle = Math.toRadians(-l.rotation.at(local).toDouble())
-            val dx = px - l.x.at(local) * w
-            val dy = py - l.y.at(local) * h
+            // Y se deshace lo que movió la cámara.
+            val point = floatArrayOf(px, py)
+            val camera = project.cameraAt(t)
+            if (camera != null && l.followsCamera) {
+                val back = Matrix()
+                if (camera.matrix(l.z, w, h).invert(back)) back.mapPoints(point)
+            }
+            val dx = point[0] - l.x.at(local) * w
+            val dy = point[1] - l.y.at(local) * h
             box.inset(-w * 0.02f, -w * 0.02f)
             box.contains((dx * cos(angle) - dy * sin(angle)).toFloat(), (dx * sin(angle) + dy * cos(angle)).toFloat())
         }
+
+    @Synchronized
+    fun textWidth(l: Layer, line: String, size: Float): Float {
+        paint.reset()
+        paint.textSize = size
+        paint.typeface = face(l)
+        return paint.measureText(line)
+    }
+
+    /** Caja de la capa tal como queda en la pantalla en el instante [t] (con giro y cámara). */
+    @Synchronized
+    fun screenBox(l: Layer, t: Long, project: Project, w: Float, h: Float): RectF {
+        val local = t - l.startMs
+        val box = RectF(bounds(l, local, w, h))
+        if (box.isEmpty) return box
+        Matrix().apply { setRotate(l.rotation.at(local)); postTranslate(l.x.at(local) * w, l.y.at(local) * h) }.mapRect(box)
+        if (l.followsCamera) project.cameraAt(t)?.matrix(l.z, w, h)?.mapRect(box)
+        return box
+    }
 
     /** Caja de la capa en píxeles, relativa a su centro y sin giro. */
     private fun bounds(l: Layer, local: Long, w: Float, h: Float): RectF {
@@ -87,7 +120,7 @@ class Renderer(private val context: Context) {
                     all.union(RectF(b.left * s, b.top * s, b.right * s, b.bottom * s))
                 }
             }
-            Kind.AUDIO, Kind.FX -> RectF()
+            Kind.AUDIO, Kind.FX, Kind.CAMERA -> RectF()
             Kind.PHONE -> box(w * 0.18f * s * l.wide, w * 0.37f * s * l.tall)
             else -> box(w * 0.18f * s * l.wide, w * 0.18f * s * l.tall)
         }
@@ -185,7 +218,7 @@ class Renderer(private val context: Context) {
         when (l.kind) {
             Kind.TEXT -> drawText(canvas, w * 0.09f * s, l, typed)
             Kind.IMAGE, Kind.VIDEO -> drawImage(canvas, w * 0.25f * s, l, local)
-            Kind.AUDIO, Kind.FX -> Unit
+            Kind.AUDIO, Kind.FX, Kind.CAMERA -> Unit
             Kind.PATH -> drawPath(canvas, w, s, l)
             Kind.SUBS -> drawWords(canvas, w, w * 0.105f * s, local + l.trimMs, l, alpha.coerceIn(0f, 1f))
             Kind.GROUP -> {

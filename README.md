@@ -13,6 +13,9 @@ Subí la carpeta a un repo de GitHub (con `.github/`). En **Actions → Build AP
 - Dibujo con lápiz o por puntos, selección múltiple, unir capas y curvas propias
 - Velocidad, volumen, filtros, ajustes de color y transiciones; extraer audio; 720p o 1080p
 - 19 efectos de video en capas, transiciones, fondos, sonidos, grabación de voz, capas con bloqueo e imán
+- Cámara libre: mueve, acerca, gira e inclina toda la escena con keyframes; las capas tienen distancia (parallax)
+- Dirección fija para el conector con ngrok (cuenta gratis) o un túnel con nombre de Cloudflare
+- Revisión por MCP: avisos de textos cortados, niveles de audio, cuadros clave y papel cebolla
 - Video sobre video (con croma), invertir clip, reducir ruido, detectar el ritmo, exportar GIF y 4K
 - 3D configurable: inclinar capas y video, volumen (extrusión) con color de canto, movimientos (girar, voltereta, vaivén, flotar), 6 efectos 3D de video y entradas y salidas en 3D; todo también por MCP
 - Herramientas MCP: galería, música y ritmo, keyframes, lotes, tira de cuadros, subtítulos, voz en off, cortar silencios, rampas de velocidad, fuentes, estilos y más. No incluye quitar fondos sin croma ni modos de fusión

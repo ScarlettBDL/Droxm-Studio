@@ -177,6 +177,7 @@ fun PanelContent(
         "Audio" -> AudioPanel(vm, picker, onClose)
         "Efectos" -> EffectsPanel(vm)
         "3D" -> ThreeDPanel(vm)
+        "Cámara" -> vm.selectedLayer?.takeIf { it.kind == Kind.CAMERA }?.let { CameraPanel(vm, it) }
         "Intensidad" -> vm.selectedLayer?.let { l ->
             Setting(vm, "Intensidad", l.amount, 0.1f..1f) { v -> vm.editLayer { it.copy(amount = v) } }
             if (l.videoFx.group == "3D") Setting(vm, "Rapidez", l.rate, 0.2f..3f) { v -> vm.editLayer { it.copy(rate = v) } }
@@ -349,6 +350,23 @@ private fun Animations(vm: EditorViewModel) {
     TextButton(onClick = vm::playLayer) { Text("Ver completa") }
 }
 
+/** Cámara libre: se mueve con los deslizadores o arrastrando y pellizcando la vista previa. */
+@Composable
+private fun CameraPanel(vm: EditorViewModel, l: Layer) {
+    val t = vm.localTime
+    fun set(f: (Layer, Long) -> Layer) = vm.editLayer { f(it, (vm.playhead - it.startMs).coerceIn(0, it.durMs)) }
+    Text("Arrastrá y pellizcá la vista previa. Para animar, poné un punto, mové el cursor y mové la cámara.",
+        fontSize = 12.sp, color = Muted)
+    Big(if (l.hasKey(t)) "Quitar punto de este momento" else "Poner punto de animación") { vm.toggleKey() }
+    Setting(vm, "Zoom", l.scale.at(t), 0.3f..4f) { v -> set { it, at -> it.copy(scale = it.scale.with(at, v)) } }
+    Setting(vm, "Mirar ↔", l.x.at(t), -0.5f..1.5f) { v -> set { it, at -> it.copy(x = it.x.with(at, v)) } }
+    Setting(vm, "Mirar ↕", l.y.at(t), -0.5f..1.5f) { v -> set { it, at -> it.copy(y = it.y.with(at, v)) } }
+    Setting(vm, "Girar", l.rotation.at(t), -180f..180f) { v -> set { it, at -> it.copy(rotation = it.rotation.with(at, v)) } }
+    Setting(vm, "Inclinar ↕", l.tiltX.at(t), -45f..45f) { v -> set { it, at -> it.copy(tiltX = it.tiltX.with(at, v)) } }
+    Setting(vm, "Inclinar ↔", l.tiltY.at(t), -45f..45f) { v -> set { it, at -> it.copy(tiltY = it.tiltY.with(at, v)) } }
+    Label("Cada capa tiene su profundidad en el botón 3D: las lejanas se mueven menos.")
+}
+
 /** Inclinación, volumen y animaciones 3D de las capas marcadas o del video elegido. */
 @Composable
 private fun ThreeDPanel(vm: EditorViewModel) {
@@ -379,6 +397,9 @@ private fun ThreeDPanel(vm: EditorViewModel) {
     if (first.spin == Spin.SWING || first.spin == Spin.FLOAT)
         Setting(vm, "Cuánto", first.spinAmount, 0.1f..1f) { v -> set { it, _ -> it.copy(spinAmount = v) } }
     if (first.spin != Spin.NONE) Setting(vm, "Rapidez", first.rate, 0.2f..3f) { v -> set { it, _ -> it.copy(rate = v) } }
+    Label("Con la cámara libre")
+    Setting(vm, "Distancia", first.z, -0.5f..3f) { v -> set { it, _ -> it.copy(z = v) } }
+    Chips(listOf(false, true), first.pinned, { if (it) "Fija a la pantalla" else "La mueve la cámara" }) { p -> vm.apply { it.copy(pinned = p) } }
     Big("Quitar 3D", false) {
         vm.apply { it.copy(tiltX = Prop(0f), tiltY = Prop(0f), depth = 0f, spin = Spin.NONE) }
     }
@@ -692,6 +713,19 @@ private fun McpPanel(vm: EditorViewModel) {
     val notify = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { vm.setTunnel(true) }
     Text("Dejá que una IA con MCP edite tu proyecto.", fontSize = 12.sp, color = Muted)
+    Label("Dirección para Claude")
+    Chips(TunnelMode.entries, vm.tunnelMode, { it.label }) { vm.setTunnelMode(it) }
+    if (vm.tunnelMode != TunnelMode.QUICK) {
+        val ng = vm.tunnelMode == TunnelMode.NGROK
+        Text(if (ng) "Creá una cuenta gratis en ngrok.com, copiá tu Authtoken y tu dominio fijo (Domains)."
+        else "En Cloudflare Zero Trust creá un túnel con un dominio tuyo que apunte a http://localhost:8765 y copiá su token.",
+            fontSize = 11.sp, color = Muted)
+        androidx.compose.material3.OutlinedTextField(vm.tunnelKey, { vm.setTunnelAccount(it, vm.tunnelHost) },
+            Modifier.fillMaxWidth().testTag("clave"), label = { Text(if (ng) "Authtoken" else "Token del túnel") }, singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+        androidx.compose.material3.OutlinedTextField(vm.tunnelHost, { vm.setTunnelAccount(vm.tunnelKey, it) },
+            Modifier.fillMaxWidth().testTag("dominio"), label = { Text(if (ng) "Dominio fijo" else "Dirección del túnel") }, singleLine = true)
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Conectar desde Claude (internet)", Modifier.weight(1f))
         Switch(vm.tunnelUrl != null, { on ->
@@ -705,7 +739,8 @@ private fun McpPanel(vm: EditorViewModel) {
         else {
             Big("Copiar enlace para Claude") { copy("$public/mcp/${vm.mcpToken}", "Enlace copiado") }
             Text("En Claude: Conectores → Agregar conector personalizado → pegá el enlace, sin inicio de sesión. " +
-                "Cambia cada vez que abrís el túnel. No lo compartas: quien lo tenga puede editar tu proyecto.",
+                (if (vm.tunnelMode == TunnelMode.QUICK) "Cambia cada vez que abrís el túnel. " else "Queda igual cada vez: se agrega una sola vez. ") +
+                "No lo compartas: quien lo tenga puede editar tu proyecto.",
                 fontSize = 11.sp, color = Muted)
         }
     }
@@ -737,6 +772,7 @@ private fun Layer.title() = when (kind) {
     Kind.IMAGE -> "Imagen"
     Kind.VIDEO -> "Video"
     Kind.PHONE -> "Celular"
+    Kind.CAMERA -> "Cámara"
     Kind.GROUP -> "Grupo (${children.size})"
     Kind.PATH -> "Dibujo"
     else -> "Figura"

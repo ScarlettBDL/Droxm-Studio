@@ -12,22 +12,41 @@ import android.os.IBinder
 import java.io.File
 import kotlin.concurrent.thread
 
+/** Cómo se publica el servidor. Las dos fijas necesitan la cuenta del usuario. */
+enum class TunnelMode(val label: String) { QUICK("Rápida"), NGROK("Fija con ngrok"), CLOUDFLARE("Fija con Cloudflare") }
+
 /**
- * Túnel público de Cloudflare hacia el servidor local, sin cuenta ni configuración.
- * La dirección cambia cada vez que se abre. El programa viaja dentro de la app como librería nativa.
+ * Túnel público hacia el servidor local. La dirección rápida (Cloudflare, sin cuenta) cambia cada vez que
+ * se abre; las fijas no. Los programas viajan dentro de la app como librerías nativas.
  */
 class Tunnel(private val context: Context) {
     private var process: Process? = null
 
     val binary get() = File(context.applicationInfo.nativeLibraryDir, "libcloudflared.so")
 
-    /** [onUrl] y [onEnd] llegan desde otro hilo. [onEnd] solo si se cortó sin que lo pidamos. */
-    fun start(port: Int, onUrl: (String) -> Unit, onEnd: (String) -> Unit) {
+    val ngrok get() = File(context.applicationInfo.nativeLibraryDir, "libngroktun.so")
+
+    /**
+     * [onUrl] y [onEnd] llegan desde otro hilo. [onEnd] solo si se cortó sin que lo pidamos.
+     * [token] es la clave de la cuenta y [host] la dirección fija (no se usan en la rápida).
+     */
+    fun start(port: Int, onUrl: (String) -> Unit, onEnd: (String) -> Unit,
+              mode: TunnelMode = TunnelMode.QUICK, token: String = "", host: String = "") {
         stop()
-        require(binary.exists()) { "Este celular no es compatible con el túnel (hace falta 64 bits)" }
-        val builder = ProcessBuilder(binary.absolutePath, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:$port")
-            .redirectErrorStream(true)
+        val program = if (mode == TunnelMode.NGROK) ngrok else binary
+        require(program.exists()) { "Este celular no es compatible con el túnel (hace falta 64 bits)" }
+        if (mode != TunnelMode.QUICK) require(token.isNotBlank()) { "Falta la clave de tu cuenta" }
+        if (mode == TunnelMode.CLOUDFLARE) require(host.isNotBlank()) { "Falta la dirección que configuraste en Cloudflare" }
+        val command = when (mode) {
+            TunnelMode.QUICK -> listOf("tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:$port")
+            TunnelMode.NGROK -> listOf("$port", host)
+            TunnelMode.CLOUDFLARE -> listOf("tunnel", "--no-autoupdate", "run")
+        }
+        val builder = ProcessBuilder(listOf(program.absolutePath) + command).redirectErrorStream(true)
         builder.environment()["HOME"] = context.filesDir.absolutePath
+        // Las claves van por variables de entorno para que no se vean en la lista de procesos.
+        if (mode == TunnelMode.NGROK) builder.environment()["NGROK_AUTHTOKEN"] = token
+        if (mode == TunnelMode.CLOUDFLARE) builder.environment()["TUNNEL_TOKEN"] = token
         val started = builder.start()
         process = started
         current = this
@@ -39,7 +58,11 @@ class Tunnel(private val context: Context) {
                 // Hay que seguir leyendo siempre: si no, el programa se traba al escribir.
                 started.inputStream.bufferedReader().forEachLine { line ->
                     if (line.isNotBlank()) last = line
-                    val url = ADDRESS.find(line)?.value
+                    val url = when (mode) {
+                        TunnelMode.QUICK -> ADDRESS.find(line)?.value
+                        TunnelMode.NGROK -> line.takeIf { it.startsWith("URL ") }?.removePrefix("URL ")
+                        TunnelMode.CLOUDFLARE -> "https://$host".takeIf { "Registered tunnel connection" in line }
+                    }
                     if (!found && url != null) { found = true; onUrl(url) }
                 }
             }

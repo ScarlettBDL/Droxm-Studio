@@ -1,5 +1,5 @@
-name: cloudflared para Android
-description: Compila cloudflared y lo deja como librería nativa para que la app lo pueda ejecutar
+name: Túneles para Android
+description: Compila cloudflared y el túnel de ngrok como librerías nativas para que la app los pueda ejecutar
 runs:
   using: composite
   steps:
@@ -7,7 +7,7 @@ runs:
       id: cache
       with:
         path: app/src/main/jniLibs
-        key: cloudflared-2026.9.3-v1
+        key: cloudflared-2026.9.3-ngrok-1.13.0-${{ hashFiles('tools/ngrok/main.go') }}
     - uses: actions/setup-go@v5
       if: steps.cache.outputs.cache-hit != 'true'
       with: { go-version: '1.26', cache: false }
@@ -24,3 +24,14 @@ runs:
         }
         build arm64-v8a arm64 aarch64-linux-android29-clang
         build x86_64 amd64 x86_64-linux-android29-clang
+        cp -r "$GITHUB_WORKSPACE/tools/ngrok" "$RUNNER_TEMP/ngroktun"
+        cd "$RUNNER_TEMP/ngroktun"
+        go mod init droxm/ngroktun
+        go get golang.ngrok.com/ngrok@v1.13.0
+        go mod tidy
+        ngrok() {
+          CGO_ENABLED=1 GOOS=android GOARCH=$2 CC="$bin/$3" go build -trimpath -ldflags="-s -w" \
+            -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/$1/libngroktun.so" .
+        }
+        ngrok arm64-v8a arm64 aarch64-linux-android29-clang
+        ngrok x86_64 amd64 x86_64-linux-android29-clang

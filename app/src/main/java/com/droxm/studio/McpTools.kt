@@ -88,6 +88,8 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                         if (l.tiltX.base != 0f || l.tiltY.base != 0f) it.put("tilt_x", l.tiltX.base.toDouble()).put("tilt_y", l.tiltY.base.toDouble())
                         if (l.depth > 0f) it.put("depth", l.depth.toDouble())
                         if (l.spin != Spin.NONE) it.put("anim_3d", l.spin.name)
+                        if (l.z != 0f) it.put("depth_z", l.z.toDouble())
+                        if (l.pinned) it.put("pinned", true)
                         if (l.beats.isNotEmpty()) it.put("beats", JSONArray(l.beats.map { b -> secs(l.startMs + b - l.trimMs) }))
                     }
             }))
@@ -114,7 +116,7 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
     private val shapeArgs = listOf(Arg("width", "number", "Ancho como fracción del ancho de pantalla (antes de scale)"),
         Arg("height", "number", "Alto como fracción del ancho de pantalla"), Arg("corner", "number", "Redondeo 0 a 1, solo RECT y PHONE"))
 
-    private val textArgs = listOf(Arg("font", "string", names(Font.entries)), Arg("font_name", "string", "Fuente importada (list_fonts)"),
+    private val textArgs = listOf(Arg("fit_width", "number", "Ajusta el texto (parte renglones o achica) a esta fracción del ancho, ej. 0.8"),Arg("font", "string", names(Font.entries)), Arg("font_name", "string", "Fuente importada (list_fonts)"),
         Arg("style", "string", names(Fx.entries)), Arg("align", "string", names(Align.entries)),
         Arg("line_spacing", "number", "Interlineado, 1 es normal"),
         Arg("anim_in", "string", names(Anim.entries)), Arg("anim_out", "string", names(Anim.entries)))
@@ -122,10 +124,15 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
     private val threeArgs = listOf(Arg("tilt_x", "number", "3D: inclinación en grados, positivo aleja la parte de arriba"),
         Arg("tilt_y", "number", "3D: positivo aleja el lado derecho"), Arg("depth", "number", "Volumen (extrusión) 0 a 1"),
         Arg("depth_color", "string", "#RRGGBB del canto, o AUTO"), Arg("anim_3d", "string", names(Spin.entries)),
-        Arg("anim_3d_amount", "number", "Cuánto se mueve SWING y FLOAT, 0.1 a 1"), Arg("speed_3d", "number", "Velocidad del movimiento 3D, 0.2 a 3"))
+        Arg("anim_3d_amount", "number", "Cuánto se mueve SWING y FLOAT, 0.1 a 1"), Arg("speed_3d", "number", "Velocidad del movimiento 3D, 0.2 a 3"),
+        Arg("depth_z", "number", "Distancia para la cámara libre: 0 a la altura del video, hasta 3 lejos, hasta -0.5 cerca"),
+        Arg("pinned", "boolean", "Fija a la pantalla: la cámara no la mueve"))
 
     private fun fontPath(name: String): String = fontsDir(context).listFiles()?.find { it.nameWithoutExtension == name }?.absolutePath
         ?: error("No existe la fuente $name: usá list_fonts o import_font")
+
+    private fun Layer.fitted(a: JSONObject) =
+        if (a.has("fit_width")) fitText(this, vm.project, vm.renderer, a.number("fit_width", 0.8f, 0.2f..1f)) else this
 
     /** Aplica los argumentos comunes a una capa. */
     private fun Layer.with(a: JSONObject) = copy(
@@ -153,6 +160,8 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
         spin = a.pick("anim_3d", spin),
         spinAmount = a.number("anim_3d_amount", spinAmount, 0.1f..1f),
         rate = a.number("speed_3d", rate, 0.2f..3f),
+        z = a.number("depth_z", z, -0.5f..3f),
+        pinned = a.optBoolean("pinned", pinned),
         font = a.pick("font", font),
         fx = a.pick("style", fx),
     )
@@ -193,7 +202,7 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                 .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
         },
         Tool("add_text", "Agrega un texto (\\n separa líneas)", listOf(Arg("text", "string", "El texto", true)) + timing + look + textArgs + threeArgs) { a ->
-            edit { addLayer(Layer(vm.nextId(), Kind.TEXT, a.start(), 3000, text = a.getString("text").take(500)).with(a)) }
+            edit { addLayer(Layer(vm.nextId(), Kind.TEXT, a.start(), 3000, text = a.getString("text").take(500)).with(a).fitted(a)) }
         },
         Tool("add_shape", "Agrega una figura o un marco de celular (PHONE)",
             listOf(Arg("shape", "string", "RECT, CIRCLE, TRIANGLE, STAR, HEART, ARROW o PHONE", true),
@@ -240,6 +249,16 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                     rate = a.number("speed", 1f, 0.2f..3f)))
             }
         },
+        Tool("add_camera", "Cámara libre como la de Alight Motion: mueve, acerca, gira e inclina toda la escena (no los subtítulos). " +
+            "x, y = hacia dónde mira (0.5 centro), scale = zoom. Animala con set_keyframes sobre su id; con depth_z en las capas hay parallax",
+            timing + listOf(Arg("x", "number", "0.5 es el centro"), Arg("y", "number", "0.5 es el centro"), Arg("scale", "number", "Zoom, 1 es normal"),
+                Arg("rotation", "number", "Grados"), Arg("tilt_x", "number", "Inclinación vertical"), Arg("tilt_y", "number", "Inclinación horizontal"))) { a ->
+            edit {
+                require(vm.project.clips.isNotEmpty()) { "Primero hace falta una foto o un video" }
+                val start = a.ms("start", 0)
+                addLayer(Layer(vm.nextId(), Kind.CAMERA, start, a.ms("duration", vm.project.durationMs - start).coerceAtLeast(100)).with(a))
+            }
+        },
         Tool("add_sound", "Agrega un sonido incluido",
             listOf(Arg("sound", "string", names(Sound.entries), true), Arg("start", "number", "Segundo"))) { a ->
             edit {
@@ -271,6 +290,7 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                         else JSONObject().put("color", a.getString("chroma")).color(0))
                 // El largo no puede pasarse del archivo.
                 if (new.kind.hasSource()) new = new.copy(durMs = minOf(new.durMs, new.srcMs - new.trimMs))
+                new = new.fitted(a)
                 vm.replace(vm.project.copy(layers = vm.project.layers.map { if (it.id == id) new else it }))
                 "Capa actualizada"
             }
@@ -420,26 +440,35 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
             val end = vm.project.durationMs
             Triple(vm.project, a.ms("from", 0).coerceAtMost(end - 1), a.ms("to", end).coerceAtMost(end))
         }
-        var step = a.ms("step", 500).coerceAtLeast(50)
-        val span = (to - from).coerceAtLeast(0)
-        if (span / step + 1 > MAX_FRAMES) step = span / (MAX_FRAMES - 1) + 1
-        val times = (from..to step step).map { it.coerceAtMost(project.durationMs - 1) }.distinct()
-        require(times.isNotEmpty()) { "to tiene que ser mayor que from" }
-        val cellW = 180
-        val cellH = cellW * project.ratio.h / project.ratio.w
-        val cols = minOf(times.size, if (project.ratio.w > project.ratio.h) 3 else 4)
-        val rows = (times.size + cols - 1) / cols
-        val sheet = Bitmap.createBitmap(cols * (cellW + 4), rows * (cellH + 24), Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(sheet)
-        canvas.drawColor(Color.rgb(32, 32, 40))
-        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 16f }
-        times.forEachIndexed { i, t ->
-            val x = (i % cols) * (cellW + 4f)
-            val y = (i / cols) * (cellH + 24f)
-            canvas.drawBitmap(vm.frame(project, t), null, RectF(x, y + 22, x + cellW, y + 22 + cellH), Paint(Paint.FILTER_BITMAP_FLAG))
-            canvas.drawText(String.format(java.util.Locale.US, "%.2f s", t / 1000.0), x + 4, y + 17, label)
+        val mode = a.optString("mode", "grid").lowercase()
+        require(mode in listOf("grid", "smart", "onion")) { "mode: usá grid, smart u onion" }
+        val size = a.optInt("size", 0)
+        if (mode == "onion") {
+            val count = a.optInt("count", 5).coerceIn(2, 10)
+            val result = onionSkin(project, from, to, count) { vm.frame(project, it) }
+            val width = if (size > 0) size.coerceIn(120, 720) else result.width / 2
+            return image(Bitmap.createScaledBitmap(result, width, width * result.height / result.width, true))
         }
-        return image(sheet)
+        fun label(t: Long) = String.format(java.util.Locale.US, "%.2f s", t / 1000.0)
+        val times = if (mode == "smart") {
+            val moments = keyMoments(project).filter { it.first in from..to }
+            // Los cortes y entradas primero; los del medio se descartan si no entran.
+            moments.sortedBy { if (it.second.startsWith("medio")) 1 else 0 }.take(a.optInt("count", 12).coerceIn(2, MAX_FRAMES))
+                .sortedBy { it.first }.map { it.first to "${label(it.first)} ${it.second}" }
+        } else {
+            var step = a.ms("step", 500).coerceAtLeast(50)
+            val span = (to - from).coerceAtLeast(0)
+            val max = a.optInt("count", MAX_FRAMES).coerceIn(2, MAX_FRAMES)
+            if (span / step + 1 > max) step = span / (max - 1) + 1
+            (from..to step step).map { it.coerceAtMost(project.durationMs - 1) }.distinct().map { it to label(it) }
+        }
+        require(times.isNotEmpty()) { "to tiene que ser mayor que from" }
+        val cell = if (size > 0) size.coerceIn(120, 720) else if (mode == "smart") 300 else 180
+        val cells = times.map { (t, name) ->
+            val frame = vm.frame(project, t)
+            name to Bitmap.createScaledBitmap(frame, cell, cell * project.ratio.h / project.ratio.w, true)
+        }
+        return image(contactSheet(cells, cell, project.ratio))
     }
 
     private fun importMedia(a: JSONObject): JSONArray {
@@ -575,9 +604,23 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                 "Clips ajustados al ritmo"
             }
         },
-        Tool("see_frames", "Una grilla con cuadros del video cada tanto, para revisar animaciones y transiciones",
+        Tool("see_frames", "Cuadros del video en una grilla. mode=smart (recomendado primero) muestra cortes, entradas, salidas y " +
+            "transiciones en grande; onion superpone instantes y dibuja trayectorias para juzgar el movimiento",
             listOf(Arg("from", "number", "Segundo inicial"), Arg("to", "number", "Segundo final"),
-                Arg("step", "number", "Cada cuántos segundos (0.5). Máximo 24 cuadros"))) { a -> frames(a) },
+                Arg("step", "number", "Cada cuántos segundos (0.5). Máximo 24 cuadros"), Arg("mode", "string", "grid, smart u onion"),
+                Arg("count", "integer", "Cuántos cuadros como mucho (menos cuadros, más fáciles de ver)"),
+                Arg("size", "integer", "Ancho en píxeles de cada cuadro, 120 a 720"))) { a -> frames(a) },
+        Tool("check_layout", "Avisa de textos cortados, tapados por TikTok/Reels o superpuestos. Usalo antes de exportar") {
+            val project = onMain { projectOpen(); vm.project }
+            val found = layoutWarnings(project, vm.renderer)
+            text(if (found.isEmpty()) "Sin problemas de textos" else found.joinToString("\n"))
+        },
+        Tool("audio_report", "Como escuchar el video: niveles cada medio segundo, sonidos pisados, volumen excesivo, silencios " +
+            "y una imagen de la forma de onda con cortes y textos") {
+            val project = onMain { projectOpen(); require(vm.project.clips.isNotEmpty()) { "El proyecto está vacío" }; vm.project }
+            val (report, wave) = audioReport(context, project)
+            image(wave).put(JSONObject().put("type", "text").put("text", report.toString()))
+        },
         Tool("set_keyframes", "Anima posición, tamaño, giro, opacidad e inclinación 3D de una capa. Reemplaza los keyframes de cada propiedad que mandes",
             listOf(Arg("id", "integer", "Id de la capa", true),
                 Arg("keys", "array", "Objetos {time (segundo del video), x, y, scale, rotation, alpha, tilt_x, tilt_y, ease: " + names(Ease.entries) +
@@ -595,6 +638,9 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
                     val op = list.getJSONObject(i)
                     val name = op.getString("tool")
                     require(name !in NOT_IN_BATCH) { "$name no se puede usar dentro de batch" }
+                    require(name != "add_subtitles" || op.optJSONObject("arguments")?.has("words") == true) {
+                        "Dentro de batch, add_subtitles necesita words (los automáticos tardan)"
+                    }
                     val out = runCatching { call(name, op.optJSONObject("arguments") ?: JSONObject()) }
                         .getOrElse { error("Falló la operación ${i + 1} ($name): ${it.message}. No se aplicó ningún cambio") }
                     results.put(out.getJSONObject(0).optString("text", "ok"))
@@ -840,4 +886,4 @@ class McpTools(private val vm: EditorViewModel, private val folder: File) : McpH
 
 private const val MAX_FRAMES = 24
 private const val NO_GALLERY = "La app no tiene permiso para ver la galería: el usuario lo da en IA → Permitir que la IA vea mi galería"
-private val NOT_IN_BATCH = setOf("batch", "create_project", "open_project", "undo", "export", "add_subtitles")
+private val NOT_IN_BATCH = setOf("batch", "create_project", "open_project", "undo", "export")
