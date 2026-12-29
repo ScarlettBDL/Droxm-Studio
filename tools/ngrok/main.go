@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"golang.ngrok.com/ngrok"
 	"golang.ngrok.com/ngrok/config"
@@ -28,7 +30,24 @@ func main() {
 	if len(os.Args) > 2 && os.Args[2] != "" {
 		options = append(options, config.WithDomain(os.Args[2]))
 	}
-	tunnel, err := ngrok.Listen(context.Background(), config.HTTPEndpoint(options...), ngrok.WithAuthtokenFromEnv())
+	// ngrok reintenta solo: si en un rato no conectó, se avisa con el último error en vez de quedar colgado.
+	var last atomic.Value
+	last.Store("sin respuesta")
+	limit := time.AfterFunc(30*time.Second, func() {
+		fail(fmt.Errorf("no se pudo conectar con ngrok: %s", last.Load()))
+	})
+	tunnel, err := ngrok.Listen(context.Background(), config.HTTPEndpoint(options...), ngrok.WithAuthtokenFromEnv(),
+		ngrok.WithDisconnectHandler(func(_ context.Context, _ ngrok.Session, err error) {
+			if err == nil {
+				return
+			}
+			last.Store(err.Error())
+			// Con la clave o el dominio mal no sirve reintentar.
+			if strings.Contains(err.Error(), "ERR_NGROK") {
+				fail(err)
+			}
+		}))
+	limit.Stop()
 	if err != nil {
 		fail(err)
 	}
